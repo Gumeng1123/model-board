@@ -1,0 +1,18 @@
+# 运行时生成的快照含真实账号昵称与余额，不纳入版本库
+page/data.js
+*.tmp
+*.log
+node_modules/
+.login-profiles/
+backups/
+
+# 本地凭证、令牌与运行状态（默认位于 ~/.config/model-board，防止误复制到项目目录后入库）
+credentials.json
+api-token
+active-port.json
+state.json
+config.json
+*-session.json
+.env
+.env.*
+!.env.example

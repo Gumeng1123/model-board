@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem("mb-theme")||"dark";}catch(e){document.documentElement.dataset.theme="dark";}</script>
+  <title>积分看板 · ModelBoard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Crect x='6' y='15' width='4.5' height='10' rx='1.8' fill='%23fff'/%3E%3Crect x='12.8' y='10' width='4.5' height='15' rx='1.8' fill='%23fff'/%3E%3Crect x='19.6' y='6' width='4.5' height='19' rx='1.8' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/style.css?v=6">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <div>
+          <h1>ModelBoard</h1>
+          <div class="sub">更新于 <span id="gen-time" aria-live="polite">-</span></div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="primary" data-action="checkin" data-target="all">一键全部签到</button>
+        <button type="button" id="btn-refresh" data-action="refresh">刷新数据</button>
+        <button type="button" data-action="open-settings">定时设置</button>
+        <button type="button" class="icon-btn ghost-btn" id="btn-theme" title="切换深色 / 浅色主题">🌙</button>
+      </div>
+    </header>
+    <div id="app"><div class="card muted">正在读取看板数据…</div></div>
+  </div>
+
+  <!-- SCNet 绑定弹窗 -->
+  <div class="modal-mask" id="modal-scnet" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modal-scnet-title">
+    <div class="modal" tabindex="-1">
+      <h3 id="modal-scnet-title">国家超算 SCNet 登录</h3>
+      <p class="muted" style="font-size:12px;margin-top:0">使用 SCNet 官方接口验证登录，会话加密保存在本机私有目录（Windows 使用 DPAPI 加密，仅当前 Windows 用户可解密）。</p>
+      <div class="tabs">
+        <button type="button" class="tab active" id="tab-sms" data-scnet-tab="sms">短信验证码登录</button>
+        <button type="button" class="tab" id="tab-cookie" data-scnet-tab="cookie">粘贴 Cookie / Token</button>
+      </div>
+      <div id="pane-sms">
+        <label for="sms-phone">SCNet 注册手机号</label>
+        <div style="display:flex;gap:8px">
+          <input type="tel" id="sms-phone" placeholder="11 位手机号">
+          <button type="button" id="btn-send-sms" style="min-width:112px">获取验证码</button>
+        </div>
+        <label for="sms-code">短信验证码</label>
+        <input type="text" id="sms-code" placeholder="输入收到的 6 位验证码">
+        <div class="btn-row" style="margin-top:14px;justify-content:flex-end">
+          <button type="button" class="primary" id="btn-sms-login">登录</button>
+        </div>
+      </div>
+      <div id="pane-cookie" style="display:none">
+        <label for="cookie-input">粘贴登录后的 Cookie 字符串（含 Token / jsessionid）或单独的 Token 值</label>
+        <textarea id="cookie-input" placeholder="Token=xxxx; jsessionid=yyyy  （或直接粘贴 Token 字符串）"></textarea>
+        <p class="muted" style="font-size:11.5px;margin-top:6px">获取方法：浏览器登录 www.scnet.cn → 按 F12 → 网络（Network）→ 刷新页面点任意请求 → 复制请求头里的 Cookie 整行。</p>
+        <div class="btn-row" style="margin-top:12px;justify-content:flex-end">
+          <button type="button" class="primary" id="btn-cookie-bind">登录</button>
+        </div>
+      </div>
+      <div id="bind-msg" aria-live="polite" style="margin-top:10px;font-size:12.5px;color:var(--muted)"></div>
+      <div class="btn-row" style="justify-content:space-between;margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="danger ghost" id="btn-unbind">退出登录</button>
+        <button type="button" class="ghost" data-close-modal="modal-scnet">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 蚂蚁 Mass 套餐绑定弹窗 -->
+  <div class="modal-mask" id="modal-mass" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modal-mass-title">
+    <div class="modal" tabindex="-1">
+      <h3 id="modal-mass-title">蚂蚁 Mass 登录</h3>
+      <p class="muted" style="font-size:12px;margin-top:0">Token Plan 套餐需控制台会话查询；扫码登录一次后看板自动续期会话，无需保持浏览器开启。</p>
+      <div class="tabs">
+        <button type="button" class="tab active" id="tab-mass-qr-btn" data-mass-tab="qr">支付宝扫码登录（推荐）</button>
+        <button type="button" class="tab" id="tab-mass-ck-btn" data-mass-tab="cookie">粘贴 Cookie</button>
+      </div>
+      <div id="pane-mass-qr">
+        <div style="padding:12px 14px;border:1px dashed var(--accent);border-radius:10px;background:var(--accent-soft);margin-bottom:12px">
+          <strong style="font-size:13px">一键拉起专属 Edge 浏览器扫码</strong>
+          <div class="muted" style="font-size:12px;margin-top:4px">将打开一个独立的 Edge 窗口（不占用你平时的 Edge 配置）。请用手机支付宝扫码登录，登录成功后看板会自动捕获会话并关闭该窗口。</div>
+        </div>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="primary" id="btn-mass-start-login">打开浏览器扫码登录</button>
+        </div>
+      </div>
+      <div id="pane-mass-cookie" style="display:none">
+        <label for="mass-cookie-input">粘贴已登录 <span class="mono">maas.antdigital.com</span> 的 Cookie 字符串</label>
+        <textarea id="mass-cookie-input" placeholder="authorization=xxxx; ALIPAYJSESSIONID=yyyy; ..."></textarea>
+        <p class="muted" style="font-size:11.5px;margin-top:6px">提示：Cookie 需包含蚂蚁控制台登录态（通常以 <span class="mono">authorization</span> 字段为准）。</p>
+        <div class="btn-row" style="margin-top:12px;justify-content:flex-end">
+          <button type="button" class="primary" id="btn-mass-cookie-bind">验证并绑定</button>
+        </div>
+      </div>
+      <div id="mass-bind-msg" aria-live="polite" style="margin-top:12px;font-size:12.5px;color:var(--muted)"></div>
+      <div class="btn-row" style="justify-content:space-between;margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="danger ghost" id="btn-mass-unbind">解绑当前会话</button>
+        <button type="button" class="ghost" data-close-modal="modal-mass">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 定时设置弹窗 -->
+  <div class="modal-mask" id="modal-settings" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+    <div class="modal" tabindex="-1">
+      <h3 id="modal-settings-title">定时签到与看板设置</h3>
+      <div class="switch-row">
+        <div><label for="cfg-auto-magpie" style="cursor:pointer;margin:0"><strong>官方渠道自动签到</strong></label><div class="muted" style="font-size:12px">WorkBuddy（含多账号）、WorkBuddy AI、豆包工作</div></div>
+        <input type="checkbox" id="cfg-auto-magpie" style="width:18px;height:18px">
+      </div>
+      <div class="switch-row">
+        <div><label for="cfg-auto-scnet" style="cursor:pointer;margin:0"><strong>SCNet 每日活动自动领取</strong></label><div class="muted" style="font-size:12px">需已绑定有效的 SCNet 平台会话</div></div>
+        <input type="checkbox" id="cfg-auto-scnet" style="width:18px;height:18px">
+      </div>
+      <label for="cfg-time">每日执行时间（若已过点但当天未执行，服务启动后会自动补跑）</label>
+      <input type="time" id="cfg-time">
+      <label for="cfg-jitter">随机错开分钟数（0–60，避免每天同一秒触发）</label>
+      <input type="number" id="cfg-jitter" min="0" max="60">
+      <label for="cfg-refresh">后台自动刷新额度间隔（分钟，1–120）</label>
+      <input type="number" id="cfg-refresh" min="1" max="120">
+      <p class="muted" style="font-size:11.5px;margin-top:10px">自动签到通过各平台官方接口直连执行，请确保对应平台在看板中处于已登录状态。失败按 30 分钟间隔最多重试 10 次（最晚 23:30），未成功不会记为已完成。</p>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:14px">
+        <button type="button" class="ghost" data-close-modal="modal-settings">取消</button>
+        <button type="button" class="primary" id="btn-save-settings">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  
+  <!-- 通用官方登录弹窗 -->
+  <div class="modal-mask" id="modal-login" style="display:none" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+    <div class="modal" tabindex="-1">
+      <h3 id="login-modal-title">平台登录</h3>
+      <div id="login-bound-box" style="display:none;margin-bottom:12px">
+        <div class="muted" style="font-size:12px;margin-bottom:6px">已登录账号：</div>
+        <div id="login-bound-list"></div>
+      </div>
+      <div class="tabs" id="login-tabs"></div>
+      <div id="login-pane-official">
+        <div class="login-guide-box" id="login-guide-text"></div>
+        <div class="btn-row" style="margin-top:12px;justify-content:flex-end">
+          <button type="button" class="primary" id="btn-start-oauth">开始官方登录</button>
+        </div>
+        <div id="login-url-box" class="login-url-box" style="display:none">
+          若浏览器未自动打开授权页，请 <a id="login-url-link" href="#" target="_blank" rel="noopener">点此打开官方授权链接 ↗</a>
+        </div>
+        <div id="login-status-msg" class="login-status" aria-live="polite"></div>
+      </div>
+      <div id="login-pane-token" style="display:none">
+        <div id="login-token-fields"></div>
+        <div class="btn-row" style="margin-top:12px;justify-content:flex-end">
+          <button type="button" class="primary" id="btn-login-token-submit">验证并登录</button>
+        </div>
+        <div id="login-token-msg" class="login-status" aria-live="polite"></div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="ghost" data-close-modal="modal-login">关闭</button>
+      </div>
+    </div>
+  </div>
+
+    <!-- 本机访问令牌验证弹窗 -->
+  <div class="modal-mask" id="modal-auth" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modal-auth-title">
+    <div class="modal" tabindex="-1">
+      <h3 id="modal-auth-title">本机面板访问令牌</h3>
+      <p class="muted" style="font-size:12.5px;line-height:1.6">为保护本机接口，浏览器面板需要访问令牌。可从看板侧栏「打开完整面板」进入（自动携带令牌），或在下方粘贴令牌文件内容（<span class="mono">~/.config/model-board/api-token</span>）。令牌仅保存在本浏览器 localStorage。</p>
+      <label for="api-token-input">访问令牌</label>
+      <input type="password" id="api-token-input" autocomplete="off" placeholder="粘贴 api-token 文件中的令牌">
+      <div id="auth-msg" aria-live="polite" class="login-status"></div>
+      <div class="btn-row" style="justify-content:space-between;margin-top:14px">
+        <button type="button" class="ghost" id="btn-close-auth" style="display:none">取消</button>
+        <button type="button" class="primary" id="btn-save-api-token">验证并进入看板</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <script src="/assets/render.js?v=6"></script>
+  <script>
+    window.BOARD_FULL_MODE = true;
+    const $ = id => document.getElementById(id);
+    const app = $('app');
+    const toasts = $('toasts');
+    let current = null;
+    let timer = null;
+    let smsCountdown = 0;
+    let smsInterval = null;
+    let loginPollTimer = null;
+    const loginState = { platform: '', tab: 'oauth', flowId: '' };
+    const LOGIN_TITLES = {
+      'workbuddy': '登录 WorkBuddy（国内版）',
+      'workbuddy-ai': '登录 WorkBuddy AI（国际版）',
+      'qwenwork': '登录 QwenWork（千问办公）',
+      'doubao-work': '登录豆包工作 Doubao Work',
+    };
+
+    function stopLoginPoll() {
+      if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null; }
+    }
+
+    function renderBoundList() {
+      const g = (current?.groups || []).find(x => x.key === loginState.platform);
+      const accs = g?.accounts || [];
+      const box = $('login-bound-box');
+      if (!accs.length) { box.style.display = 'none'; return; }
+      box.style.display = '';
+      $('login-bound-list').innerHTML = accs.map(a => {
+        const rem = a.remainTotal != null ? ' · 剩余 ' + Number(a.remainTotal).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '';
+        return '<div class="bound-acc-row"><span>' + window.BoardRender.esc(a.user || a.id) + '<span class="muted">' + window.BoardRender.esc(rem) + '</span></span><button type="button" class="ghost-btn danger-text" data-unbind-acc="' + window.BoardRender.esc(a.id) + '">退出</button></div>';
+      }).join('');
+    }
+
+    function setLoginTab(tab) {
+      loginState.tab = tab;
+      document.querySelectorAll('[data-login-tab]').forEach(b => b.classList.toggle('active', b.dataset.loginTab === tab));
+      $('login-pane-official').style.display = tab === 'oauth' ? '' : 'none';
+      $('login-pane-token').style.display = tab === 'token' ? '' : 'none';
+    }
+
+    function buildLoginTabsAndFields() {
+      const p = loginState.platform;
+      const isDoubao = p === 'doubao-work';
+      $('login-tabs').innerHTML = isDoubao
+        ? '<button type="button" class="tab active" data-login-tab="oauth">浏览器扫码登录</button><button type="button" class="tab" data-login-tab="token">粘贴 Cookie 登录</button>'
+        : '<button type="button" class="tab active" data-login-tab="oauth">官方网页授权登录</button><button type="button" class="tab" data-login-tab="token">粘贴 Token 登录</button>';
+      $('login-guide-text').textContent = isDoubao
+        ? '点击按钮将拉起一个独立的 Edge 登录窗口并打开豆包官网，你在窗口里扫码登录后，看板会自动验证并保存会话、关闭窗口。'
+        : (p === 'qwenwork'
+          ? '点击按钮自动打开千问办公官方授权页，确认授权后看板自动完成登录，无需手动复制 Token。'
+          : '点击按钮自动打开 WorkBuddy 官方授权页，在页面完成登录授权后看板自动完成绑定（支持绑定多个账号）。');
+      $('btn-start-oauth').textContent = isDoubao ? '打开浏览器扫码登录' : '打开官方授权页登录';
+      if (isDoubao) {
+        $('login-token-fields').innerHTML = '<label for="lt-cookie">豆包官网登录后的完整 Cookie（含 sessionid）</label><textarea id="lt-cookie" placeholder="sessionid=xxx; sid_guard=yyy; ..."></textarea>';
+      } else {
+        $('login-token-fields').innerHTML = '<label for="lt-access">Access Token / Device Token</label><input type="password" id="lt-access" placeholder="粘贴 Token（仅保存在本机服务端）" autocomplete="off"><div id="lt-uid-wrap"><label for="lt-uid">账号 UID（选填，留空自动识别）</label><input type="text" id="lt-uid" autocomplete="off"></div>';
+      }
+      setLoginTab('oauth');
+      $('login-status-msg').textContent = '';
+      $('login-status-msg').className = 'login-status';
+      $('login-token-msg').textContent = '';
+      $('login-url-box').style.display = 'none';
+      renderBoundList();
+    }
+
+    function openPlatformLogin(platform) {
+      if (platform === 'scnet') { $('modal-scnet').style.display = 'flex'; return; }
+      if (platform === 'mass') { openMassModal('qr'); return; }
+      if (!LOGIN_TITLES[platform]) return;
+      stopLoginPoll();
+      loginState.platform = platform;
+      $('login-modal-title').textContent = LOGIN_TITLES[platform];
+      buildLoginTabsAndFields();
+      $('modal-login').style.display = 'flex';
+    }
+
+    function startLoginStatusPoll(flowId, kind) {
+      stopLoginPoll();
+      const msgEl = $('login-status-msg');
+      loginPollTimer = setInterval(async () => {
+        try {
+          const s = kind === 'doubao'
+            ? await api('/api/auth/doubao/status')
+            : await api('/api/auth/login/status?flowId=' + encodeURIComponent(flowId));
+          const st = s.status;
+          if (s.message) { msgEl.textContent = s.message; msgEl.className = 'login-status'; }
+          if (st === 'done') {
+            stopLoginPoll();
+            msgEl.textContent = '✓ ' + (s.message || '登录成功');
+            msgEl.className = 'login-status ok';
+            toast('登录成功，正在同步官方额度…');
+            setTimeout(async () => {
+              $('modal-login').style.display = 'none';
+              await load(true);
+            }, 700);
+          } else if (st === 'failed') {
+            stopLoginPoll();
+            msgEl.textContent = s.message || '登录失败或超时，请重试';
+            msgEl.className = 'login-status err';
+          }
+        } catch {}
+      }, 1500);
+    }
+
+    function toast(msg, isError) {
+      const el = document.createElement('div');
+      el.className = 'toast' + (isError ? ' error' : '');
+      el.setAttribute('role', isError ? 'alert' : 'status');
+      el.textContent = msg;
+      toasts.appendChild(el);
+      while (toasts.children.length > 4) toasts.firstChild.remove();
+      setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 260); }, 4800);
+    }
+
+    const TOKEN_KEY = 'model_board_api_token';
+    function saveStoredToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch {} }
+    let apiToken = (() => {
+      const m = /(?:^#|[&#])token=([^&]+)/.exec(location.hash || '');
+      if (m) {
+        const t = decodeURIComponent(m[1] || '').trim();
+        if (t) { saveStoredToken(t); try { history.replaceState(null, '', location.pathname + location.search); } catch {} return t; }
+      }
+      try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+    })();
+
+    function openAuthModal(invalid = false) {
+      $('auth-msg').textContent = invalid ? '令牌缺失或不正确，请粘贴有效令牌后重试。' : '';
+      $('btn-close-auth').style.display = current ? '' : 'none';
+      $('modal-auth').style.display = 'flex';
+      setTimeout(() => $('api-token-input')?.focus(), 30);
+    }
+
+    async function api(path, body) {
+      const headers = {};
+      if (apiToken) headers['Authorization'] = 'Bearer ' + apiToken;
+      const opts = { method: body === undefined ? 'GET' : 'POST', headers };
+      if (body !== undefined) {
+        headers['content-type'] = 'application/json';
+        headers['X-Model-Board'] = '1';
+        opts.body = JSON.stringify(body);
+      }
+      const r = await fetch(path, opts);
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401 || j.code === 'UNAUTHORIZED') {
+        if (!path.includes('/api/status') || !$('modal-auth') || $('modal-auth').style.display === 'none') openAuthModal(true);
+        throw new Error('访问令牌缺失或无效，请先通过令牌验证');
+      }
+      if (!r.ok) throw new Error(j.error || j.message || ('HTTP ' + r.status));
+      return j;
+    }
+
+    function paint() {
+      try {
+        window.BoardRender.renderDashboard(current, app);
+        if (current?.generated) $('gen-time').textContent = window.BoardRender.fmtFullTime(Date.parse(current.generated));
+      } catch (e) {
+        console.error('[ModelBoard] 渲染异常:', e);
+        app.innerHTML = `<div class="banner error">看板渲染异常：${window.BoardRender.esc(e && e.message || e)}（可尝试刷新页面）</div>`;
+      }
+    }
+
+    let loadSeq = 0;
+    async function load(fresh = false) {
+      const seq = ++loadSeq;
+      try {
+        const next = fresh
+          ? ((await api('/api/refresh', {})).snapshot || await api('/api/board'))
+          : await api('/api/board');
+        if (seq !== loadSeq) return; // 丢弃过期响应，防止慢请求覆盖新数据
+        current = next;
+        paint();
+      } catch (e) {
+        if (!current && seq === loadSeq) app.innerHTML = `<div class="banner error">连接后台失败：${window.BoardRender.esc(e.message)}</div>`;
+      }
+      scheduleNext();
+    }
+
+    function scheduleNext() {
+      clearTimeout(timer);
+      const running = Boolean(current?.jobs?.running);
+      timer = setTimeout(() => {
+        if (document.hidden) { scheduleNext(); return; } // 页面不可见时暂停网络轮询，降低资源占用
+        load(false);
+      }, running ? 1800 : 15000);
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && current) load(false); });
+
+    // 主题切换
+    const btnTheme = $('btn-theme');
+    function syncThemeIcon() {
+      if (btnTheme) btnTheme.textContent = document.documentElement.dataset.theme === 'light' ? '☀️' : '🌙';
+    }
+    syncThemeIcon();
+    btnTheme && btnTheme.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('mb-theme', next); } catch {}
+      syncThemeIcon();
+    });
+
+    let massPollTimer = null;
+    function stopMassPoll() { if (massPollTimer) { clearInterval(massPollTimer); massPollTimer = null; } }
+    function openMassModal(tab = 'qr') {
+      $('modal-mass').style.display = 'flex';
+      switchMassTab(tab);
+      $('mass-bind-msg').textContent = '';
+      // 打开时同步当前后台登录状态（若此前已启动扫码）
+      api('/api/mass/login/status').then(s => {
+        if (s.status === 'waiting' || s.status === 'starting') {
+          $('mass-bind-msg').textContent = s.message || '正在等待扫码登录…';
+          startMassStatusPoll();
+        }
+      }).catch(() => {});
+    }
+    function switchMassTab(t) {
+      document.querySelectorAll('[data-mass-tab]').forEach(b => b.classList.toggle('active', b.dataset.massTab === t));
+      $('pane-mass-qr').style.display = t === 'qr' ? '' : 'none';
+      $('pane-mass-cookie').style.display = t === 'cookie' ? '' : 'none';
+    }
+    function startMassStatusPoll() {
+      stopMassPoll();
+      massPollTimer = setInterval(async () => {
+        try {
+          const s = await api('/api/mass/login/status');
+          if (s.message) $('mass-bind-msg').textContent = s.message;
+          if (s.status === 'done') {
+            stopMassPoll();
+            toast(s.message || '蚂蚁套餐绑定成功');
+            $('modal-mass').style.display = 'none';
+            await load(true);
+          } else if (s.status === 'failed') {
+            stopMassPoll();
+            toast(s.message || '登录超时或失败，请重试', true);
+          }
+        } catch {}
+      }, 2000);
+    }
+
+    function onModalClosed(id) {
+      if (id === 'modal-mass') {
+        stopMassPoll();
+        api('/api/auth/login/cancel', { platform: 'mass' }).catch(() => {});
+      }
+      if (id === 'modal-login') {
+        stopLoginPoll();
+        if (loginState.platform) api('/api/auth/login/cancel', { platform: loginState.platform }).catch(() => {});
+      }
+      if (id === 'modal-scnet' && smsInterval) {
+        clearInterval(smsInterval); smsInterval = null; smsCountdown = 0;
+        $('btn-send-sms').textContent = '获取验证码';
+      }
+    }
+
+    document.addEventListener('click', async e => {
+      const closeBtn = e.target.closest('[data-close-modal]');
+      if (closeBtn) { const mid = closeBtn.dataset.closeModal; $(mid).style.display = 'none'; onModalClosed(mid); return; }
+
+      const massTabBtn = e.target.closest('[data-mass-tab]');
+      if (massTabBtn) { switchMassTab(massTabBtn.dataset.massTab); $('mass-bind-msg').textContent = ''; return; }
+
+      const tabBtn = e.target.closest('[data-scnet-tab]');
+      if (tabBtn) {
+        const t = tabBtn.dataset.scnetTab;
+        document.querySelectorAll('[data-scnet-tab]').forEach(b => b.classList.toggle('active', b === tabBtn));
+        $('pane-sms').style.display = t === 'sms' ? '' : 'none';
+        $('pane-cookie').style.display = t === 'cookie' ? '' : 'none';
+        $('bind-msg').textContent = '';
+        return;
+      }
+
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      try {
+        if (action === 'checkin') {
+          if (btn.disabled || btn.classList.contains('is-loading')) return;
+          btn.classList.add('is-loading');
+          try {
+            const rr = await api('/api/checkin', { target: btn.dataset.target || 'all' });
+            if (!rr || rr.ok === false || rr.busy || rr.started !== true) {
+              toast(rr?.message || '签到未启动：可能已有签到任务正在执行', true);
+              await load(false);
+              return;
+            }
+            toast('已开始签到，正在后台执行…');
+            setTimeout(() => load(false), 800);
+          } finally { setTimeout(() => btn.classList.remove('is-loading'), 1500); }
+        } else if (action === 'refresh') {
+          if (btn.classList.contains('is-loading')) return;
+          btn.classList.add('is-loading');
+          try {
+            const rr = await api('/api/refresh', {});
+            if (rr && rr.snapshot) { current = rr.snapshot; paint(); }
+            else await load(false);
+            toast('已同步各平台最新官方数据');
+          } finally { btn.classList.remove('is-loading'); }
+        } else if (action === 'open-login') {
+          openPlatformLogin(btn.dataset.platform || 'workbuddy');
+        } else if (action === 'platform-login') {
+          openPlatformLogin(btn.dataset.platform || 'workbuddy');
+        } else if (action === 'open-bind') {
+          $('modal-scnet').style.display = 'flex';
+        } else if (action === 'open-mass-bind') {
+          openMassModal('qr');
+        } else if (action === 'open-mass-cookie') {
+          openMassModal('cookie');
+        } else if (action === 'bind-mass') {
+          openMassModal('qr');
+        } else if (action === 'unbind-mass') {
+          if (!confirm('确定解绑当前蚂蚁 Mass 套餐会话吗？解绑后套餐卡片将停止更新。')) return;
+          await api('/api/mass/unbind', {});
+          toast('已解绑蚂蚁 Mass 套餐会话');
+          await load(true);
+        } else if (action === 'bind-scnet') {
+          $('modal-scnet').style.display = 'flex';
+        } else if (action === 'unbind-scnet') {
+          if (!confirm('确定解绑当前 SCNet 平台会话吗？解绑后将停止 SCNet 每日自动领取。')) return;
+          await api('/api/scnet/unbind', {});
+          toast('已解绑 SCNet 会话');
+          await load(true);
+        } else if (action === 'open-settings') {
+          const c = current?.config || {};
+          $('cfg-auto-magpie').checked = c.autoCheckin?.magpie !== false;
+          $('cfg-auto-scnet').checked = c.autoCheckin?.scnet !== false;
+          $('cfg-time').value = c.time || '09:20';
+          $('cfg-jitter').value = c.jitterMinutes ?? 8;
+          $('cfg-refresh').value = c.refreshMinutes ?? 5;
+          $('modal-settings').style.display = 'flex';
+        } else if (action === 'open-external') {
+          window.open(btn.dataset.url, '_blank', 'noopener');
+        }
+      } catch (err) {
+        toast('操作失败：' + err.message, true);
+      }
+    });
+
+    $('btn-send-sms').addEventListener('click', async () => {
+      if (smsCountdown > 0) return;
+      const phone = $('sms-phone').value.trim();
+      if (!phone) { $('bind-msg').textContent = '请先输入手机号'; return; }
+      $('bind-msg').textContent = '正在发送验证码…';
+      try {
+        const r = await api('/api/scnet/sms/send', { phone });
+        $('bind-msg').textContent = r.message;
+        if (r.ok) {
+          smsCountdown = 60;
+          clearInterval(smsInterval);
+          smsInterval = setInterval(() => {
+            smsCountdown--;
+            $('btn-send-sms').textContent = smsCountdown > 0 ? `${smsCountdown}s 后重发` : '获取验证码';
+            if (smsCountdown <= 0) clearInterval(smsInterval);
+          }, 1000);
+          $('btn-send-sms').textContent = '60s 后重发';
+        }
+      } catch (e) { $('bind-msg').textContent = e.message; }
+    });
+
+    $('btn-sms-login').addEventListener('click', async () => {
+      const code = $('sms-code').value.trim();
+      if (!code) { $('bind-msg').textContent = '请填写短信验证码'; return; }
+      $('bind-msg').textContent = '正在登录并验证会话…';
+      try {
+        const r = await api('/api/scnet/sms/verify', { code });
+        $('bind-msg').textContent = r.message;
+        toast(r.message, !r.ok);
+        if (r.ok) { $('modal-scnet').style.display = 'none'; await load(true); }
+      } catch (e) { $('bind-msg').textContent = e.message; }
+    });
+
+    $('btn-cookie-bind').addEventListener('click', async () => {
+      const cookie = $('cookie-input').value.trim();
+      if (!cookie) { $('bind-msg').textContent = '请粘贴 Cookie 或 Token'; return; }
+      $('bind-msg').textContent = '正在向 SCNet 验证会话…';
+      try {
+        const r = await api('/api/scnet/bind', { cookie });
+        $('bind-msg').textContent = r.message;
+        toast(r.message, !r.ok);
+        if (r.ok) { $('cookie-input').value = ''; $('modal-scnet').style.display = 'none'; await load(true); }
+      } catch (e) { $('bind-msg').textContent = e.message; }
+    });
+
+    $('btn-unbind').addEventListener('click', async () => {
+      if (!confirm('确定解绑当前 SCNet 平台会话吗？')) return;
+      await api('/api/scnet/unbind', {});
+      toast('已解绑 SCNet 会话');
+      $('modal-scnet').style.display = 'none';
+      await load(true);
+    });
+
+    $('btn-mass-start-login').addEventListener('click', async () => {
+      const btn = $('btn-mass-start-login');
+      btn.disabled = true;
+      try {
+        $('mass-bind-msg').textContent = '正在启动专用登录浏览器…';
+        const r = await api('/api/mass/login/start', {});
+        $('mass-bind-msg').textContent = r.message || '已打开登录窗口，请扫码';
+        if (r.ok) startMassStatusPoll();
+      } catch (e) {
+        $('mass-bind-msg').textContent = e.message;
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btn-mass-cookie-bind').addEventListener('click', async () => {
+      const cookie = $('mass-cookie-input').value.trim();
+      if (!cookie) { $('mass-bind-msg').textContent = '请粘贴 Cookie'; return; }
+      $('mass-bind-msg').textContent = '正在向蚂蚁控制台验证套餐会话…';
+      try {
+        const r = await api('/api/mass/bind', { cookie });
+        $('mass-bind-msg').textContent = r.message;
+        toast(r.message, !r.ok);
+        if (r.ok) { $('mass-cookie-input').value = ''; $('modal-mass').style.display = 'none'; await load(true); }
+      } catch (e) { $('mass-bind-msg').textContent = e.message; }
+    });
+
+    $('btn-mass-unbind').addEventListener('click', async () => {
+      if (!confirm('确定解绑当前蚂蚁 Mass 套餐会话吗？')) return;
+      await api('/api/mass/unbind', {});
+      stopMassPoll();
+      toast('已解绑蚂蚁套餐会话');
+      $('modal-mass').style.display = 'none';
+      await load(true);
+    });
+
+    $('btn-save-settings').addEventListener('click', async () => {
+      try {
+        await api('/api/config', {
+          autoCheckin: { magpie: $('cfg-auto-magpie').checked, scnet: $('cfg-auto-scnet').checked },
+          time: $('cfg-time').value || '09:20',
+          jitterMinutes: Number($('cfg-jitter').value || 0),
+          refreshMinutes: Number($('cfg-refresh').value || 5),
+        });
+        $('modal-settings').style.display = 'none';
+        toast('定时与自动签到设置已保存');
+        await load(false);
+      } catch (e) { toast('保存失败：' + e.message, true); }
+    });
+
+    const initialLogin = new URLSearchParams(location.search).get('login');
+
+    // 访问令牌弹窗交互与弹窗焦点管理（初始焦点、Tab 焦点循环、Esc 关闭、关闭后焦点还原）
+    $('btn-save-api-token').addEventListener('click', async () => {
+      const candidate = $('api-token-input').value.trim();
+      const msg = $('auth-msg');
+      if (!candidate) { msg.textContent = '请输入访问令牌'; return; }
+      msg.textContent = '正在验证令牌…';
+      try {
+        const r = await fetch('/api/status', { headers: { Authorization: 'Bearer ' + candidate } });
+        if (!r.ok) throw new Error('令牌验证未通过（HTTP ' + r.status + '）');
+        apiToken = candidate;
+        saveStoredToken(candidate);
+        $('api-token-input').value = '';
+        msg.textContent = '';
+        $('modal-auth').style.display = 'none';
+        await load(false);
+        if (initialLogin) { const p = initialLogin; setTimeout(() => openPlatformLogin(p), 300); }
+      } catch (e) {
+        msg.textContent = e.message || '令牌不正确，请重试';
+      }
+    });
+    $('api-token-input').addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-save-api-token').click(); });
+    $('btn-close-auth').addEventListener('click', () => { $('modal-auth').style.display = 'none'; });
+
+    const visibleModals = () => Array.from(document.querySelectorAll('.modal-mask')).filter(m => m.style.display && m.style.display !== 'none');
+    const focusablesIn = rootEl => Array.from(rootEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter(el => el.getClientRects().length > 0 && el.offsetParent !== null);
+    document.querySelectorAll('.modal-mask').forEach(m => {
+      m._wasOpen = Boolean(m.style.display && m.style.display !== 'none');
+      const obs = new MutationObserver(() => {
+        const open = Boolean(m.style.display && m.style.display !== 'none');
+        if (open && !m._wasOpen) {
+          m._prevFocus = document.activeElement;
+          const dlg = m.querySelector('.modal') || m;
+          setTimeout(() => { if ($('modal-auth').style.display === 'flex' && m.id !== 'modal-auth') return; const f = focusablesIn(dlg); (f[0] || dlg).focus(); }, 20);
+        } else if (!open && m._wasOpen) {
+          const prev = m._prevFocus;
+          m._prevFocus = null;
+          if (prev && document.contains(prev)) setTimeout(() => prev.focus(), 20);
+        }
+        m._wasOpen = open;
+      });
+      obs.observe(m, { attributes: true, attributeFilter: ['style', 'class'] });
+    });
+    document.addEventListener('keydown', e => {
+      const list = visibleModals();
+      if (!list.length) return;
+      const top = list[list.length - 1];
+      if (e.key === 'Escape') {
+        if (top.id === 'modal-auth' && !current) return;
+        e.preventDefault();
+        const closeBtn = top.querySelector('[data-close-modal]');
+        if (closeBtn) closeBtn.click();
+        else {
+          top.style.display = 'none';
+          onModalClosed(top.id);
+        }
+      } else if (e.key === 'Tab') {
+        const f = focusablesIn(top);
+        if (!f.length) { e.preventDefault(); return; }
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !top.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+
+    (async function bootstrap() {
+      try {
+        await api('/api/status');
+        await load(false);
+        if (initialLogin) setTimeout(() => openPlatformLogin(initialLogin), 400);
+      } catch {
+        openAuthModal(true);
+      }
+    })();
+// 通用登录弹窗交互
+    $('login-tabs').addEventListener('click', e => {
+      const t = e.target.closest('[data-login-tab]');
+      if (t) setLoginTab(t.dataset.loginTab);
+    });
+    $('login-bound-list').addEventListener('click', async e => {
+      const b = e.target.closest('[data-unbind-acc]');
+      if (!b) return;
+      if (!confirm('确定退出该账号的登录状态吗？退出后将不再显示该账号额度。')) return;
+      try {
+        await api('/api/auth/unbind', { platform: loginState.platform, accountId: b.dataset.unbindAcc });
+        await load(false);
+        renderBoundList();
+        toast('已退出该账号');
+      } catch (err) { toast(err.message, true); }
+    });
+    $('btn-start-oauth').addEventListener('click', async () => {
+      const btn = $('btn-start-oauth');
+      const msgEl = $('login-status-msg');
+      btn.disabled = true;
+      msgEl.className = 'login-status';
+      msgEl.textContent = '正在发起官方登录…';
+      try {
+        const r = await api('/api/auth/login/start', { platform: loginState.platform });
+        if (!r.ok) throw new Error(r.message || '发起登录失败');
+        msgEl.textContent = r.message || '请在打开的窗口完成登录…';
+        if (loginState.platform === 'doubao-work') {
+          startLoginStatusPoll(r.flowId || '', 'doubao');
+        } else {
+          loginState.flowId = r.flowId;
+          if (r.url) {
+            $('login-url-link').href = r.url;
+            $('login-url-box').style.display = '';
+          }
+          startLoginStatusPoll(r.flowId, 'oauth');
+        }
+      } catch (err) {
+        msgEl.textContent = err.message;
+        msgEl.className = 'login-status err';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('btn-login-token-submit').addEventListener('click', async () => {
+      const msgEl = $('login-token-msg');
+      msgEl.className = 'login-status';
+      msgEl.textContent = '正在验证凭证…';
+      try {
+        const payload = { platform: loginState.platform };
+        if (loginState.platform === 'doubao-work') {
+          payload.cookie = ($('lt-cookie')?.value || '').trim();
+        } else {
+          payload.access = ($('lt-access')?.value || '').trim();
+          payload.uid = ($('lt-uid')?.value || '').trim();
+        }
+        const r = await api('/api/auth/login/token', payload);
+        if (!r.ok) throw new Error(r.message || '验证未通过');
+        msgEl.textContent = '✓ 登录成功：' + (r.accountLabel || '');
+        msgEl.className = 'login-status ok';
+        setTimeout(async () => {
+          $('modal-login').style.display = 'none';
+          await load(true);
+        }, 600);
+      } catch (err) {
+        msgEl.textContent = err.message;
+        msgEl.className = 'login-status err';
+      }
+    });
+
+
+  </script>
+</body>
+</html>

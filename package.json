@@ -1,0 +1,29 @@
+{
+  "name": "magpie-model-board",
+  "version": "1.0.0",
+  "description": "面向图中模型渠道的聚合积分看板与每日签到插件（WorkBuddy 多账号、WorkBuddy AI、QwenWork、豆包工作、国家超算 SCNet、蚂蚁 Mass）",
+  "type": "module",
+  "main": "./index.mjs",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "magpie": {
+    "icon": "page/icon.svg",
+    "page": {
+      "title": "积分看板",
+      "titles": {
+        "zh-CN": "积分看板",
+        "zh-TW": "積分看板",
+        "en": "Model Board"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg"
+    }
+  }
+}

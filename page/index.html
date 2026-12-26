@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>积分看板</title>
+  <script src="_magpie/bridge.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icon.svg" alt="">
+        <div>
+          <h1>积分看板</h1>
+          <div class="sub">ModelBoard · 图中模型渠道聚合额度与每日签到 <span id="gen-time" class="muted"></span></div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="primary" data-action="checkin" data-target="all">一键全部签到</button>
+        <button type="button" data-action="refresh">刷新</button>
+        <button type="button" data-action="open-panel">浏览器完整面板</button>
+      </div>
+    </header>
+    <div id="app"></div>
+  </div>
+  <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <script src="render.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
