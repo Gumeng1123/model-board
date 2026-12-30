@@ -11,7 +11,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 | **WorkBuddy（国内版，多账号）** | 官方 OAuth 授权页或粘贴 Token | 直连官方计费接口按积分包拆分 Credits 余额与真实到期时间 | ✅ 官方 `daily-checkin`；遇明确 401/403 自动刷新 Token 并重试一次；状态未知标记「待核对」 |
 | **WorkBuddy AI（国际版）** | 官方 OAuth 授权或粘贴 Token | Total / Extra / Bonus 积分包与到期时间 | ✅ 官方每日签到接口（如 +25 Credits） |
 | **QwenWork（千问办公）** | 官方设备码授权（PKCE S256）或 Token | 直连官方钱包接口按 `valid_to` 拆分月度套餐与积分批次 | ⚠️ 官方自 2026-11-01 起取消每日登录送积分，展示任务中心说明与入口 |
-| **豆包工作 Doubao Work** | 独立窗口扫码登录或 Cookie 登录 | 直连官方订阅概览按额度包剩余与 `end_time` 逐笔展示 | ✅ 官方活动签到接口，签到后复核状态 |
+| **豆包工作 Doubao Work** | 独立窗口扫码登录或 Cookie 登录 | 直连官方订阅概览按额度包剩余与 `end_time` 逐笔展示 | 💻 本地客户端签到：点击「客户端签到」拉起本机豆包桌面客户端，在客户端内完成领取后刷新同步状态（已移除服务端签到接口调用） |
 | **国家超算 SCNet** | 短信验证码或粘贴 Cookie | 免费量包 Tokens 与 Token Plan Credits **分开聚合、绝不混加** | ✅ 每日领取 3000 万免费 Tokens，领取后复核到账 |
 | **蚂蚁 Mass（DTMaaS）** | 独立浏览器窗口扫码或 Cookie 导入 | 控制台 Token Plan 生效中套餐、抵扣顺序与到期时间 | ⚠️ 平台无每日签到活动 |
 
@@ -56,14 +56,20 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 ## 每日自动签到与重试策略
 
 - 默认开启，默认 **09:20**，加配置范围内的确定性偏移；计划时间始终落在指定本地日历日内并钳制在当天 23:59:59.999，跨午夜不串日。
-- 只有当天计划内全部目标都成功（含未开启 `inactive` 等无需签到场景），才写入 `scheduleDoneDate`（完成日期）。**不可重试结果**（`inactive` 未开启、`ineligible` 无资格、`no_qualification` 无领取资格、`auth_failed` 登录失效）如实记录失败日志但绝不排入自动重试；可重试失败（超时、5xx、状态复核未确认 `unconfirmed` 等）会排入自动重试：
+- 自动签到目标仅包含 **WorkBuddy / WorkBuddy AI 与 SCNet**；豆包已改为本地客户端手动签到，**不参与定时自动签到、一键接口签到，也不在后台静默拉起桌面窗口**。
+- 只有当天计划内全部目标都成功（含未开启 `inactive` 等无需签到场景），才写入 `scheduleDoneDate`（完成日期）。**不可重试结果**（`inactive` 未开启、`ineligible` 无资格、`no_qualification` 无领取资格、`auth_failed` 登录失效）如实记录失败日志但绝不排入自动重试；可重试失败（超时、5xx 等）会排入自动重试：
   - 间隔 **30 分钟**，最多重试 **10 次**，最晚到当天 **23:30**（次日不再重试前一天的失败）；
   - 只重试失败的渠道，成功的渠道不重复请求；已签到的平台返回 `already/done` 幂等跳过；
   - 每次重试前先把递增后的重试次数和下次时间落盘，避免进程崩溃导致无限连刷；
   - 进程重启发现遗留的 `scheduleInProgress` 且当前无运行任务时自动清理并恢复执行，不因标志残留而整天罢工。
 - 手动签到接口返回真实结果 `{ ok, started, results }`：失败返回 `ok:false`；已有任务运行时返回 HTTP 200 `{ ok:false, busy:true, started:false }`，前端检查 `ok && started` 后才提示已开始，否则提示未重复发起。
 - 运行日志记录 `provider`、`providerLabel`、`ok`、`outcome` 与手动（`checkin`）/定时（`schedule`）来源；前端运行记录过滤掉绑定/解绑事件，成功以 `ok` 与 outcome 准确判断。
-- 豆包签到以官方状态复核（`checked_in_today`）为准：`code=0` 但复核未确认时返回 `unconfirmed` 并稍后重试核对，不虚报成功或编造奖励额度；`idempotent` 命中记为 `done`。SCNet 无资格 `ineligible` 返回 `ok:false`。
+- 豆包签到已改为**本地桌面客户端模式**（`src/doubao-client.mjs`），不再调用 `/alice/ug/campaign/landing/checkin` 领取接口：
+  - 点击豆包卡片「客户端签到」（或侧栏同名按钮、`POST /api/checkin { target: 'doubao-work' }`）同步等待拉起结果并返回 `clientLaunch: true` 与 `outcome`：
+    - `client_launched`：已定位并拉起本机 `Doubao.exe`（或单实例客户端正常接收窗口移交），提示用户在客户端内完成领取后点击「刷新」同步状态；**不会直接把账号标记为已签到**，卡片签到状态仍由只读状态接口确认。
+    - `client_not_found`：未安装客户端，提示前往官方地址下载安装，以及自定义安装目录可通过环境变量 `MODEL_BOARD_DOUBAO_EXE` 指向 `Doubao.exe`。
+    - `client_launch_failed`：进程创建失败、触发 `error` 事件或启动后立即非零退出，返回具体失败原因与手动打开客户端排查提示。上述客户端结果均为 `retryable: false`，不会进入调度器重试。
+  - 客户端定位优先纯文件查找（不拉起 `reg.exe`）：环境变量 `MODEL_BOARD_DOUBAO_EXE` → 开始菜单/桌面 `.lnk` 快捷方式解析 → 常见安装目录与各盘符 `Doubao` 目录；全部未命中时才回退查询注册表卸载项。SCNet 无资格 `ineligible` 返回 `ok:false`。
 - 多账号合并以稳定 `uid`（豆包 `user_id` / QwenWork `user.id`）为主键，换 Cookie/Token 重登只更新原账号条目并保留原 `entry.id`，不会把不同 uid 的同昵称账号互相覆盖。前端关闭登录弹窗或按 Esc（或调用带鉴权的 `POST /api/auth/login/cancel`）会同时取消后台 OAuth 轮询并关闭扫码浏览器窗口；服务关闭时也会自动清理登录浏览器。进程崩溃遗留超过 20 分钟的 `.login-profiles/` 孤儿目录会在启动时自动清扫。
 
 ## 本地 HTTP 安全边界
@@ -88,7 +94,8 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - `src/secure-store.mjs`：DPAPI 加密、ACL 收紧与 API 令牌管理
 - `src/cdp-pipe.mjs`：无 TCP 端口的管道 CDP 客户端与独立 profile 浏览器启动器
 - `src/auth-store.mjs`、`src/login.mjs`、`src/workbuddy-auth.mjs`、`src/login-board.mjs`：凭证存储、官方授权登录、严格状态校验与串行 Token 刷新
-- `src/scnet.mjs`、`src/mass.mjs`、`src/qwenwork.mjs`、`src/doubao.mjs`、`src/workbuddy.mjs`：各平台官方接口封装
+- `src/scnet.mjs`、`src/mass.mjs`、`src/qwenwork.mjs`、`src/doubao.mjs`、`src/workbuddy.mjs`：各平台官方接口封装（`doubao.mjs` 仅保留只读概览与签到状态查询）
+- `src/doubao-client.mjs`：本机豆包桌面客户端定位与拉起（处理未安装、启动失败等异常提示）
 - `src/expiry.mjs`：到期批次聚合引擎（多单位隔离、过期隔离、无到期时间隔离）
 - `page/`：Magpie 侧栏页面、快照 `data.js`、增量渲染器 `render.js` 与样式 `style.css`
 - `web/index.html`：本机完整交互面板（含令牌验证弹窗与无障碍弹窗管理）

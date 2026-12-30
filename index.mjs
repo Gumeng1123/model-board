@@ -183,7 +183,7 @@ export const ModelBoardPlugin = async (input, options = {}) => {
         },
       },
       checkin: {
-        description: '对模型渠道执行签到：all 为全部（官方三件套 + SCNet），也可指定 workbuddy、workbuddy-ai、doubao-work 或 scnet。',
+        description: '对模型渠道执行签到：workbuddy / workbuddy-ai / scnet 调官方接口；all 为全部接口渠道（不含豆包）；doubao-work 改为拉起本机已安装的豆包桌面客户端，由用户在客户端内完成签到（若未安装或启动失败会返回明确错误提示）。',
         args: {
           type: 'object',
           properties: {
@@ -202,7 +202,7 @@ export const ModelBoardPlugin = async (input, options = {}) => {
           type: 'object',
           properties: {
             time: { type: 'string', description: '每日签到时间 HH:MM，如 09:20' },
-            magpieAuto: { type: 'boolean', description: '是否自动执行官方三件套（WorkBuddy/WorkBuddy AI/豆包工作）签到' },
+            magpieAuto: { type: 'boolean', description: '是否自动执行 WorkBuddy / WorkBuddy AI 接口签到（豆包已改为本地客户端手动签到，不参与自动签到）' },
             scnetAuto: { type: 'boolean', description: '是否自动执行 SCNet 平台活动领取（需已绑定会话）' },
           },
           additionalProperties: false,

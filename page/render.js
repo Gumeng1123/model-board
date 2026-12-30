@@ -146,8 +146,11 @@
 
     const autoEnabled = accounts.some(a => a.auto);
     let btns = '';
-    if (supported) btns += '<button type="button" class="primary" data-action="checkin" data-target="' + esc(g.key) + '"' + (!bound ? ' disabled' : '') + '>签到</button>';
-    else btns += '<button type="button" class="primary" data-action="open-external" data-url="' + esc(g.externalUrl || '#') + '">任务中心 ↗</button>';
+    if (supported) {
+      const btnLabel = g.clientCheckinOnly ? '客户端签到' : '签到';
+      const btnTitle = g.clientCheckinOnly ? '拉起本地已安装的豆包客户端完成签到' : '';
+      btns += '<button type="button" class="primary" data-action="checkin" data-target="' + esc(g.key) + '"' + (btnTitle ? ' title="' + esc(btnTitle) + '"' : '') + (!bound ? ' disabled' : '') + '>' + btnLabel + '</button>';
+    } else btns += '<button type="button" class="primary" data-action="open-external" data-url="' + esc(g.externalUrl || '#') + '">任务中心 ↗</button>';
     btns += '<button type="button" class="ghost-btn" data-action="open-login" data-platform="' + esc(g.key) + '">' + (bound ? '账号管理' : '账号登录') + '</button>';
 
     let body = '';
@@ -176,7 +179,9 @@
       body += batchTimelineHtml(exp, g.key, 0);
     }
 
-    const hint = supported && g.checkinHint && bound ? '' : '';
+    const hint = g.clientCheckinOnly && g.checkinHint
+      ? '<div class="muted" style="font-size:12px;margin-top:10px;line-height:1.55">' + esc(g.checkinHint) + '</div>'
+      : '';
     return '<div class="pc-head"><div class="pc-title">' +
       '<span class="pc-logo">' + logoImg(g.key, 'pc-logo-img') + '</span>' +
       '<div><h2>' + esc(g.title) + '</h2><div class="pc-sub">' + (bound ? summary.count + ' 个账号已授权接入' : '等待官方账号授权') + '</div></div>' +

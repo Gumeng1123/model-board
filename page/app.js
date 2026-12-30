@@ -7,13 +7,13 @@
   let busySending = false;
   let lastReqId = null;
 
-  function toast(msg, isError) {
+  function toast(msg, isError, durationMs = 5000) {
     const el = document.createElement('div');
     el.className = 'toast' + (isError ? ' error' : '');
     el.setAttribute('role', isError ? 'alert' : 'status');
     el.textContent = msg;
     toasts.appendChild(el);
-    setTimeout(() => el.remove(), 5000);
+    setTimeout(() => el.remove(), durationMs);
   }
 
   function paint() {
@@ -55,7 +55,8 @@
       const saved = (await magpie.options.get()) || {};
       const next = { ...saved, request: { ...payload, id, at: Date.now() } };
       await magpie.options.set(next);
-      toast(payload.action === 'checkin' ? '已提交签到请求，后台正在执行，稍后自动更新…' : '已提交请求');
+      const isDoubaoClient = payload.action === 'checkin' && payload.target === 'doubao-work';
+      toast(payload.action === 'checkin' ? (isDoubaoClient ? '正在拉起本地豆包客户端，请稍候…' : '已提交签到请求，后台正在执行接口签到…') : '已提交请求');
       // 侧栏通过 options 触发宿主重新加载插件并转发给后台，轮询 data.js 观察回执与快照
       let tries = 0;
       const timer = setInterval(() => {
@@ -64,7 +65,7 @@
           const r = window.MODEL_BOARD?.pageReceipt;
           if (r && r.id === id) {
             clearInterval(timer);
-            toast(r.message || (r.ok ? '已完成' : '处理失败'), !r.ok);
+            toast(r.message || (r.ok ? '已完成' : '处理失败'), !r.ok, isDoubaoClient ? (r.ok ? 9000 : 12000) : 5000);
           }
         });
         if (tries >= 30) clearInterval(timer);

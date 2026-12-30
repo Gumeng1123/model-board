@@ -1,4 +1,4 @@
-// 聚合看板核心：全部通过用户登录后的官方接口查询额度/签到，不读取 Magpie 或桌面客户端本地信息。
+// 聚合看板核心：额度查询与 WorkBuddy/SCNet 签到通过官方接口；豆包签到改为拉起本地豆包客户端完成（不调用豆包签到接口）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readJsonSafe, writeJsonAtomic, safeJsonForScript, maskSensitiveText, todayKey, shortId } from './util.mjs';
 import { scnetOverview, scnetCheckin, parseCookieInput, resolveSession, createScnetSmsLogin } from './scnet.mjs';
 import { fetchMassPlans, normalizeCookieHeader, MassBrowserLogin } from './mass.mjs';
-import { runDoubaoDailyCheckin } from './doubao.mjs';
+import { findDoubaoClient, launchDoubaoClient, runDoubaoClientCheckin } from './doubao-client.mjs';
 import { buildExpirySummary } from './expiry.mjs';
 import { AuthStore } from './auth-store.mjs';
 import { LoginManager } from './login.mjs';
@@ -125,7 +125,8 @@ function buildScnetExpiry(scnetState) {
 }
 
 export class BoardEngine {
-  constructor({ dataDir, port = 3457, authStore, pageFile } = {}) {
+  constructor({ dataDir, port = 3457, authStore, pageFile, doubaoClient } = {}) {
+    this.doubaoClient = doubaoClient && typeof doubaoClient === 'object' ? doubaoClient : {};
     this.dataDir = dataDir || path.join(os.homedir(), '.config', 'model-board');
     this.port = port;
     fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
@@ -429,8 +430,10 @@ export class BoardEngine {
         checkinSupported: false, checkinHint: '官方积分通过「任务中心」任务自动发放，无需每日手动签到。登录后自动同步钱包各批次到期时间。', externalUrl: 'https://qwenwork.cn',
       }, { force }).catch(e => ({ key: 'qwenwork', provider: 'qwenwork', title: 'QwenWork（千问办公）', icon: 'QW', kind: 'subscription', checkinSupported: false, accounts: [], expiry: [], error: e.message, summary: { count: 0, checked: 0 } })),
       buildOauthGroupFromLogin(this, 'doubao-work', 'doubao-work', '豆包工作 Doubao Work', '豆', {
-        checkinHint: '每日签到领 200 额度（周一翻倍 400，累计签到另有里程碑奖励）；看板直接调官方接口签到领取。', externalUrl: 'https://www.doubao.com',
-      }, { force }).catch(e => ({ key: 'doubao-work', provider: 'doubao-work', title: '豆包工作 Doubao Work', icon: '豆', kind: 'subscription', checkinSupported: true, accounts: [], expiry: [], error: e.message, summary: { count: 0, checked: 0 } })),
+        clientCheckinOnly: true, canAuto: false,
+        checkinHint: '每日签到领 200 额度（周一翻倍 400）：点击「客户端签到」拉起本机豆包客户端，在客户端内完成签到后点击「刷新」同步状态。',
+        externalUrl: 'https://www.doubao.com',
+      }, { force }).catch(e => ({ key: 'doubao-work', provider: 'doubao-work', title: '豆包工作 Doubao Work', icon: '豆', kind: 'subscription', checkinSupported: true, clientCheckinOnly: true, accounts: [], expiry: [], error: e.message, summary: { count: 0, checked: 0 } })),
     ]);
 
     const groups = [wbCnGroup, wbAiGroup, qwGroup, dbGroup];
@@ -535,6 +538,19 @@ export class BoardEngine {
 
   // ---------- 签到执行 ----------
 
+  /** 豆包客户端签到：查找并拉起本地豆包客户端，不调用任何豆包签到接口；写入运行历史但不伪造「已签到」状态。 */
+  async runDoubaoClientCheckin(trigger = 'manual') {
+    const r = await runDoubaoClientCheckin({
+      find: this.doubaoClient.find || findDoubaoClient,
+      launch: this.doubaoClient.launch || launchDoubaoClient,
+    });
+    this.logHistory({
+      type: 'checkin', target: 'doubao-work', provider: 'doubao-work',
+      providerLabel: '豆包工作（本地客户端）', ok: r.ok, outcome: r.outcome, message: r.message, trigger,
+    });
+    return { provider: 'doubao-work', account: '本地豆包客户端', ...r };
+  }
+
   async runCheckin(target = 'all', trigger = 'manual') {
     if (this.jobs.running) return { ok: false, busy: true, started: false, message: '已有签到任务正在执行中，请稍候' };
     this.jobs = { running: true, label: '正在执行官方签到…', startedAt: Date.now(), lastResult: this.jobs.lastResult };
@@ -578,25 +594,18 @@ export class BoardEngine {
         if (k.startsWith('workbuddy-ai:') && (target === 'all' || target === 'oauth' || target === 'workbuddy-ai')) this.oauthCache.delete(k);
       }
 
-      // 2) 豆包工作
-      if (target === 'all' || target === 'oauth' || target === 'doubao-work') {
-        const entries = this.authStore.list('doubao-work');
-        if (!entries.length && target === 'doubao-work') {
-          results.push({ provider: 'doubao-work', ok: false, outcome: 'unbound', message: '尚未登录豆包工作' });
-        }
-        for (const entry of entries) {
-          this.jobs.label = `正在签到 豆包工作（${entry.label || ''}）…`;
-          this.emitChange?.();
-          const r = await runDoubaoDailyCheckin(entry.session).catch(e => ({ outcome: 'failed', ok: false, message: e.message }));
-          const okFlag = Boolean(r.ok || r.outcome === 'done' || r.outcome === 'claimed');
-          saveOwnCk('doubao-work', entry, r, okFlag);
-          this.oauthCache.delete('doubao-work:' + entry.id);
-          this.logHistory({
-            type: trigger === 'schedule' ? 'schedule' : 'checkin',
-            target: 'doubao-work', provider: 'doubao-work', providerLabel: '豆包工作 · ' + (entry.label || ''),
-            ok: okFlag, outcome: r.outcome, message: r.message || '已执行', trigger,
+      // 2) 豆包工作：仅在用户显式点击豆包「客户端签到」时拉起本地客户端；
+      //    all / oauth 批量与定时调度均不再调用豆包签到接口，也不在后台自动弹出桌面窗口。
+      if (target === 'doubao-work') {
+        if (trigger === 'schedule') {
+          results.push({
+            provider: 'doubao-work', ok: false, outcome: 'manual_client', retryable: false,
+            message: '豆包已改为本地客户端手动签到，定时任务不会自动拉起客户端或调用接口领取',
           });
-          results.push({ ...r, provider: 'doubao-work', account: entry.label, ok: okFlag });
+        } else {
+          this.jobs.label = '正在拉起本地豆包客户端…';
+          this.emitChange?.();
+          results.push(await this.runDoubaoClientCheckin(trigger));
         }
       }
 
@@ -625,7 +634,8 @@ export class BoardEngine {
 
       const overallOk = results.every(r => r.ok || r.outcome === 'inactive');
       this.jobs.lastResult = { at: Date.now(), target, ok: overallOk, results };
-      return { ok: overallOk, started: true, results };
+      const singleMessage = results.length === 1 ? (results[0].message || '') : '';
+      return { ok: overallOk, started: true, clientLaunch: target === 'doubao-work', results, message: singleMessage };
     } catch (e) {
       const resultsErr = [{ provider: target, ok: false, outcome: 'failed', message: e?.message || String(e) }];
       this.jobs.lastResult = { at: Date.now(), target, ok: false, results: resultsErr };

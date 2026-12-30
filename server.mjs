@@ -141,10 +141,16 @@ export function createModelBoardServer(options = {}) {
     if (action === 'checkin') {
       if (engine.jobs.running) return reply('已有签到任务正在执行中，请稍候', false);
       const target = String(req.target || 'all');
+      if (target === 'doubao-work') {
+        // 同步等待拉起结果，确保侧栏 pageReceipt 能立即给出「未安装/启动失败/已拉起」的明确提示
+        const r = await engine.runCheckin('doubao-work', 'sidebar');
+        getSnapshot({ forceUpstream: true }).catch(() => {});
+        return reply(r.message || (r.ok ? '已拉起豆包客户端' : '豆包客户端拉起失败'), Boolean(r.ok));
+      }
       engine.runCheckin(target, 'sidebar').then(() => getSnapshot({ forceUpstream: true })).catch(e => {
         engine.logHistory({ type: 'checkin', target, provider: target, outcome: 'failed', ok: false, message: e.message });
       });
-      return reply('已发起签到，结果将自动更新（或打开浏览器完整面板实时查看）');
+      return reply('已发起签到，结果将自动更新（豆包请使用卡片上的「客户端签到」单独拉起客户端）');
     }
     if (action === 'refresh') {
       await getSnapshot({ forceUpstream: true }).catch(() => {});
@@ -356,10 +362,20 @@ export function createModelBoardServer(options = {}) {
         if (p === '/api/checkin') {
           const target = String(body.target || 'all');
           if (!engine.jobs.running) {
+            if (target === 'doubao-work') {
+              const r = await engine.runCheckin('doubao-work', 'web');
+              const first = r.results?.[0] || {};
+              getSnapshot({ forceUpstream: true }).catch(() => {});
+              return sendJson(req, res, 200, {
+                ok: Boolean(r.ok), started: true, clientLaunch: true,
+                outcome: first.outcome || r.outcome || '',
+                message: first.message || r.message || '',
+              });
+            }
             engine.runCheckin(target, 'web').then(() => getSnapshot({ forceUpstream: true })).catch(e => {
               engine.logHistory({ type: 'checkin', target, provider: target, outcome: 'failed', ok: false, message: e.message });
             });
-            return sendJson(req, res, 202, { ok: true, started: true, message: '已开始签到' });
+            return sendJson(req, res, 202, { ok: true, started: true, message: '已开始签到（豆包请单独点击「客户端签到」）' });
           }
           return sendJson(req, res, 200, { ok: false, busy: true, started: false, message: '已有签到任务正在执行' });
         }

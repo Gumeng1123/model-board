@@ -1,15 +1,14 @@
-// 豆包工作（Doubao Work）官方额度与「天天领额度」签到接口
+// 豆包工作（Doubao Work）官方只读接口：额度概览与签到状态查询（不再通过服务端接口执行签到领取）。
+// 签到领取已改为拉起本地豆包桌面客户端完成（见 doubao-client.mjs）；本模块仅用于看板刷新时只读同步状态。
 // 活动组：pc_incentive_task_mvp_v3
 // 关键经验（实测）：
 // - 活动接口必须使用 PC 客户端/桌面参数（aid=497858, web_platform=desktop），网页参数下 launch 不下发活动码。
-// - 签到领取官方接口为 POST /alice/ug/campaign/landing/checkin，body { scene: 'pc_incentive_task_mvp_v3' }。
-// - 错误码：710012001 Cookie 失效；710010702 官方判定该账号无今日签到领取资格（常见于未开通 PC 活动的小号/非目标账号）。
+// - 错误码：710012001 Cookie 失效。
 // - 额度明细在 overview 的 incentive_quota_entitlements（含 total_amount / used_amount / end_time），
 //   汇总剩余量在 quota_balance_overview.total_remaining_amount。
 
 const GROUP_DEFAULT = 'pc_incentive_task_mvp_v3';
 const LOGIN_INVALID = 710012001;
-const NO_ACTIVITY = 710010702;
 
 const BASE_Q = {
   version_code: '20800', language: 'zh', device_platform: 'web', doubao_device_platform: 'web',
@@ -156,39 +155,6 @@ export async function fetchDoubaoCheckinStatus(session) {
     };
   } catch (e) {
     return { ok: false, error: e?.message || '查询签到活动失败' };
-  }
-}
-
-/** 执行豆包每日签到（官方 landing/checkin 接口，服务端幂等） */
-export async function runDoubaoDailyCheckin(session) {
-  const st = await fetchDoubaoCheckinStatus(session);
-  if (!st.ok) return { outcome: 'failed', ok: false, retryable: true, message: st.error || '查询签到活动失败' };
-  if (!st.active) return { outcome: 'inactive', ok: false, retryable: false, message: st.message || '当前账号无每日签到活动' };
-  if (st.checked) return { outcome: 'done', ok: true, retryable: false, message: '今日已签到，签到额度已到账', credit: st.credit || 0 };
-
-  try {
-    const c = await doubaoPost(session, '/alice/ug/campaign/landing/checkin', { scene: st.group || GROUP_DEFAULT });
-    if (c.code === LOGIN_INVALID) return { outcome: 'auth_failed', ok: false, retryable: false, message: '豆包登录已过期，请重新扫码登录' };
-    if (c.code === NO_ACTIVITY) {
-      return { outcome: 'no_qualification', ok: false, retryable: false, message: '官方判定当前账号无今日签到领取资格（代码 710010702，常见于未开通 PC 活动资格的小号），可换绑常用豆包主账号' };
-    }
-    const d = c.json?.data || {};
-    const again = await fetchDoubaoCheckinStatus(session).catch(() => null);
-    if (again?.ok && again.checked) {
-      const credit = numAmount(d.reward_amount) || numAmount(again.credit) || numAmount(st.credit || 0);
-      const outcome = d.idempotent === true ? 'done' : 'claimed';
-      const message = outcome === 'done' ? '今日已签到，签到额度已到账' : `签到成功，+${credit} 额度已发放`;
-      return { outcome, ok: true, retryable: false, message, credit };
-    }
-    if (c.code !== 0 || c.json?.data?.biz_error) {
-      const bizMsg = c.json?.data?.biz_error?.message;
-      const msg = bizMsg || c.json?.message || c.json?.msg || `签到失败（code ${c.code}）`;
-      return { outcome: 'failed', ok: false, retryable: true, message: msg };
-    }
-    // code=0 但状态复核未确认已签到：绝不虚报成功或编造奖励金额，交由调度器稍后重试核对
-    return { outcome: 'unconfirmed', ok: false, retryable: true, message: '签到请求已提交，但官方状态复核暂未确认到账，稍后重试核对' };
-  } catch (e) {
-    return { outcome: 'failed', ok: false, retryable: true, message: e?.message || '签到请求异常' };
   }
 }
 

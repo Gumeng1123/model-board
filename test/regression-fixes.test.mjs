@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { parsePlatformTimestamp, scnetCheckin } from '../src/scnet.mjs';
-import { runDoubaoDailyCheckin } from '../src/doubao.mjs';
+import * as doubaoModule from '../src/doubao.mjs';
 import { LoginManager } from '../src/login.mjs';
 import { fetchMassPlans, MassBrowserLogin } from '../src/mass.mjs';
 import { BoardEngine } from '../src/board.mjs';
@@ -94,56 +94,11 @@ test('fix: SCNet 无资格 ineligible 返回 ok:false 且标记不可重试，�
   assert.equal(engine.state.scheduleDoneDate, '2026-12-26');
 });
 
-test('fix: 豆包签到复核未确认绝不虚报 claimed 或编造 200 额度；不可重试错误标识 retryable:false', async (t) => {
-  const origFetch = globalThis.fetch;
-  const cookie = 'sessionid=sid12345678901234567890';
-  function mockDoubao({ checkinCode = 0, idempotent = false, checkedAfter = false, checkedBefore = false, bizError = null } = {}) {
-    let detailCalls = 0;
-    globalThis.fetch = async (url) => {
-      const u = String(url);
-      if (u.includes('/alice/user/launch')) {
-        return jsonResponse({ code: 0, data: { ug_campaign_info: { campaign_group_code: 'g1' }, user_info: { user_id: 'u100', name: '豆子' } } });
-      }
-      if (u.includes('/campaign/v3/detail/')) {
-        detailCalls++;
-        const checked = detailCalls === 1 ? checkedBefore : checkedAfter;
-        return jsonResponse({ code: 0, data: { tasks: [{ task_kind: 'daily_signin', daily_checkin: { checked_in_today: checked, reward: { reward_amount: 200 } } }] } });
-      }
-      if (u.includes('/landing/checkin')) {
-        if (checkinCode !== 0) return jsonResponse({ code: checkinCode, message: 'no' });
-        return jsonResponse({ code: 0, data: { idempotent, reward_amount: checkedAfter && !idempotent ? 200 : 0 } });
-      }
-      return jsonResponse({ code: 0, data: {} });
-    };
-  }
-  try {
-    // 1) POST code=0 但复核未确认 -> unconfirmed, ok:false，不虚报 200
-    mockDoubao({ checkinCode: 0, checkedAfter: false });
-    const r1 = await runDoubaoDailyCheckin({ cookieHeader: cookie });
-    assert.equal(r1.ok, false);
-    assert.equal(r1.outcome, 'unconfirmed');
-    assert.ok(!r1.credit, '未确认到账不得编造 credit');
-
-    // 2) 无领取资格 710010702 -> no_qualification, retryable:false
-    mockDoubao({ checkinCode: 710010702 });
-    const r2 = await runDoubaoDailyCheckin({ cookieHeader: cookie });
-    assert.equal(r2.ok, false);
-    assert.equal(r2.outcome, 'no_qualification');
-    assert.equal(r2.retryable, false);
-
-    // 3) 正常领取 + 复核 confirmed -> claimed, ok:true
-    mockDoubao({ checkinCode: 0, checkedAfter: true });
-    const r3 = await runDoubaoDailyCheckin({ cookieHeader: cookie });
-    assert.equal(r3.ok, true);
-    assert.equal(r3.outcome, 'claimed');
-    assert.equal(r3.credit, 200);
-
-    // 4) 幂等命中 -> outcome done 而非 claimed
-    mockDoubao({ checkinCode: 0, idempotent: true, checkedAfter: true });
-    const r4 = await runDoubaoDailyCheckin({ cookieHeader: cookie });
-    assert.equal(r4.ok, true);
-    assert.equal(r4.outcome, 'done');
-  } finally { globalThis.fetch = origFetch; }
+test('fix: 豆包签到接口领取逻辑已移除（不再导出 runDoubaoDailyCheckin，无 landing/checkin 调用）', () => {
+  assert.equal('runDoubaoDailyCheckin' in doubaoModule, false, '应移除 runDoubaoDailyCheckin 导出');
+  assert.equal(typeof doubaoModule.fetchDoubaoCheckinStatus, 'function', '保留只读签到状态查询供客户端签到后刷新同步');
+  const src = fs.readFileSync(new URL('../src/doubao.mjs', import.meta.url), 'utf8');
+  assert.ok(!src.includes('/landing/checkin'), 'doubao.mjs 不应再请求 /landing/checkin 签到领取接口');
 });
 
 test('fix: 豆包/QwenWork 多账号按稳定 uid 合并：换 Cookie 不重复、同昵称不同 uid 不互相覆盖', async (t) => {

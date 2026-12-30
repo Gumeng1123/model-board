@@ -172,7 +172,7 @@ async function loadDbAccount(engine, provider, entry, force) {
     ck = { supported: false, state: 'inactive', label: '无签到任务', text: st.message || '当前账号无每日签到任务', credit: 0 };
   } else {
     const fb = ownCheckinFallback(engine, provider, entry);
-    ck = { supported: true, state: 'unknown', label: '状态待核对', text: st.error || '点击「签到 / 核对」重新同步官方签到状态', credit: fb.state === 'done' ? fb.credit : 0 };
+    ck = { supported: true, state: 'unknown', label: '状态待核对', text: st.error || '点击「客户端签到」拉起豆包客户端签到，完成后点「刷新」同步状态', credit: fb.state === 'done' ? fb.credit : 0 };
   }
   const batches = (ov.ok && Array.isArray(ov.batches)) ? ov.batches : [];
   const items = batches.filter(b => Number(b.remain) > 0).map(b => ({
@@ -251,6 +251,7 @@ export async function buildOauthGroupFromLogin(engine, provider, groupKey, title
     icon,
     kind: 'subscription',
     checkinSupported: supported,
+    clientCheckinOnly: extra.clientCheckinOnly === true,
     checkinHint: extra.checkinHint || '',
     externalUrl: extra.externalUrl || '',
     loggedOut: accounts.length === 0,
@@ -263,6 +264,10 @@ export async function buildOauthGroupFromLogin(engine, provider, groupKey, title
       checked: supported ? doneCount : 0,
       todayCredit: supported ? accounts.reduce((s, a) => s + (a.checkin.state === 'done' ? Number(a.checkin.credit || 0) : 0), 0) : 0,
     },
-    actions: { canCheckin: supported, canAuto: supported, autoEnabled: !!engine.config.autoCheckin.magpie },
+    actions: {
+      canCheckin: supported,
+      canAuto: extra.canAuto !== undefined ? Boolean(extra.canAuto) : supported,
+      autoEnabled: extra.canAuto === false ? false : !!engine.config.autoCheckin.magpie,
+    },
   };
 }
