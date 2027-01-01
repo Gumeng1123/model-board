@@ -332,15 +332,32 @@ public final class NativeBridge {
         }, "mb-cred-import").start();
     }
 
-    /** 申请摄像头系统权限（扫码导入前置）。 */
+    /** 申请摄像头系统权限：异步等待用户在系统弹窗作答后回传真实结果（含永久拒绝时的 rationale 标记）。 */
     @JavascriptInterface
     public void requestCamera(String cbId) {
-        activity.runOnUiThread(() -> {
-            boolean granted = activity.ensureCameraPermission();
+        activity.ensureCameraPermissionAsync((granted, shouldShowRationale) -> {
             JSONObject o = new JSONObject();
-            try { o.put("granted", granted); } catch (Exception ignored) {}
-            // 首次弹窗时 granted=false 表示等待用户作答，页面稍后可再次查询
-            reply(cbId, o);
+            try {
+                o.put("granted", granted);
+                o.put("shouldShowRationale", shouldShowRationale);
+            } catch (Exception ignored) {}
+            reply(cbId, ok(o));
+        });
+    }
+
+    /** 跳转本 App 系统设置页（用户勾选「不再询问」后手动开启相机权限）。 */
+    @JavascriptInterface
+    public void openAppSettings(String cbId) {
+        activity.runOnUiThread(() -> {
+            try {
+                android.content.Intent it = new android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(android.net.Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(it);
+                reply(cbId, ok(new JSONObject()));
+            } catch (Exception e) {
+                reply(cbId, fail("无法打开应用设置页"));
+            }
         });
     }
 
@@ -355,7 +372,7 @@ public final class NativeBridge {
             }
             JSONObject o = new JSONObject();
             try { o.put("granted", granted); } catch (Exception ignored) {}
-            reply(cbId, o);
+            reply(cbId, ok(o));
         });
     }
 
@@ -365,8 +382,8 @@ public final class NativeBridge {
     public void getAppVersion(String cbId) {
         JSONObject o = new JSONObject();
         try {
-            o.put("versionName", UpdateChecker.currentVersion());
-            o.put("versionCode", UpdateChecker.currentVersionCode());
+            o.put("versionName", UpdateChecker.currentVersion(activity));
+            o.put("versionCode", UpdateChecker.currentVersionCode(activity));
         } catch (Exception ignored) {}
         reply(cbId, ok(o));
     }
@@ -375,12 +392,12 @@ public final class NativeBridge {
     @JavascriptInterface
     public void checkUpdate(String cbId) {
         new Thread(() -> {
-            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest();
+            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest(activity);
             JSONObject o = new JSONObject();
             try {
                 o.put("ok", v.ok);
                 o.put("hasUpdate", v.hasUpdate);
-                o.put("current", UpdateChecker.currentVersion());
+                o.put("current", UpdateChecker.currentVersion(activity));
                 o.put("latest", v.versionName);
                 o.put("tagName", v.tagName);
                 o.put("notes", v.notes);
@@ -397,7 +414,7 @@ public final class NativeBridge {
     @JavascriptInterface
     public void downloadUpdate(String cbId) {
         new Thread(() -> {
-            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest();
+            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest(activity);
             if (!v.ok) {
                 reply(cbId, fail(v.error.isEmpty() ? "未获取到最新版本信息" : v.error));
                 return;

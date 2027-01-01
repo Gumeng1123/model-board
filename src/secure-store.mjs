@@ -1,10 +1,12 @@
 // 私有凭证与令牌落盘保护：Windows 使用当前用户 DPAPI + 文件 ACL 收紧；POSIX 使用 0600。
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readJsonSafe, writeJsonAtomic } from './util.mjs';
+import { DPAPI_HELPER_EXE_B64 } from './dpapi-helper-bin.mjs';
 
 const ENTROPY_B64 = Buffer.from('ModelBoard.SecureStore.v2', 'utf8').toString('base64');
 const DPAPI_MARKER = 'windows-dpapi-current-user';
@@ -27,8 +29,63 @@ const PS_UNPROTECT = [
   '[Console]::Out.Write([Convert]::ToBase64String($dec))',
 ].join('; ');
 
-function runDpapi(script, inputBase64) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+// 内嵌原生 helper 路径缓存（每次进程只释放/校验一次，避免反复磁盘 IO）
+let _nativeHelperExe = undefined; // undefined=未初始化, string=可用, null=释放失败
+
+function getNativeHelperExe() {
+  if (_nativeHelperExe !== undefined) return _nativeHelperExe;
+  _nativeHelperExe = null;
+  if (process.platform !== 'win32') return _nativeHelperExe;
+  try {
+    const buf = Buffer.from(DPAPI_HELPER_EXE_B64, 'base64');
+    const sha = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
+    const dir = path.join(os.tmpdir(), 'model-board-dpapi');
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, `dpapi-helper-${sha}.exe`);
+    let needWrite = true;
+    try {
+      if (fs.existsSync(target) && fs.statSync(target).size === buf.length) needWrite = false;
+    } catch {}
+    if (needWrite) {
+      const tmp = path.join(dir, `.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}.exe`);
+      fs.writeFileSync(tmp, buf, { mode: 0o700 });
+      try {
+        fs.renameSync(tmp, target);
+      } catch (renameErr) {
+        try { fs.unlinkSync(tmp); } catch {}
+        if (!fs.existsSync(target)) throw renameErr;
+      }
+    }
+    _nativeHelperExe = target;
+  } catch {
+    _nativeHelperExe = null;
+  }
+  return _nativeHelperExe;
+}
+
+function runNativeDpapi(mode, inputBase64) {
+  const exe = getNativeHelperExe();
+  if (!exe) return { ok: false, canFallback: true, detail: '原生 helper 释放失败' };
+  const r = spawnSync(exe, [mode], {
+    input: inputBase64,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: 10_000,
+  });
+  if (!r.error && r.status === 0 && r.stdout?.trim()) {
+    return { ok: true, buf: Buffer.from(r.stdout.trim(), 'base64') };
+  }
+  const detail = r.error?.message || r.stderr?.trim()
+    || `helper status=${r.status} signal=${r.signal || 'none'}`;
+  // 若 exe 正常执行并返回了明确错误（如密文损坏 CryptographicException），不再无谓重试 PowerShell；
+  // 仅当进程无法启动 / 异常无输出退出（系统拒绝等）时才回退 PowerShell。
+  const canFallback = Boolean(r.error) || (!r.stderr && !r.stdout);
+  return { ok: false, canFallback, detail };
+}
+
+function runPowerShellDpapi(script, inputBase64) {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
     input: inputBase64,
     encoding: 'utf8',
     windowsHide: true,
@@ -37,10 +94,19 @@ function runDpapi(script, inputBase64) {
   });
   if (r.error || r.status !== 0 || !r.stdout?.trim()) {
     const detail = r.error?.message || r.stderr?.trim()
-      || `status=${r.status} signal=${r.signal || 'none'} stdoutLen=${r.stdout?.length || 0}`;
-    throw new Error(`DPAPI 处理失败：${detail}`);
+      || `powershell status=${r.status} signal=${r.signal || 'none'} stdoutLen=${r.stdout?.length || 0}`;
+    return { ok: false, detail };
   }
-  return Buffer.from(r.stdout.trim(), 'base64');
+  return { ok: true, buf: Buffer.from(r.stdout.trim(), 'base64') };
+}
+
+function runDpapiNative(script, mode, inputBase64) {
+  const native = runNativeDpapi(mode, inputBase64);
+  if (native.ok) return native.buf;
+  if (!native.canFallback) throw new Error(`DPAPI 处理失败：${native.detail}`);
+  const ps = runPowerShellDpapi(script, inputBase64);
+  if (ps.ok) return ps.buf;
+  throw new Error(`DPAPI 处理失败：${ps.detail}（原生通道：${native.detail}）`);
 }
 
 // Bun 生产运行时优先使用进程内 crypt32 DPAPI（避免后台守护进程拉起 powershell 被系统/沙箱策略拒绝）；
@@ -152,7 +218,7 @@ export function protectJsonData(data) {
         return { version: 2, protectedBy: DPAPI_MARKER, data: bunDpapi.protect(plain).toString('base64') };
       } catch { /* 回退到系统子进程方式，保留详细错误 */ }
     }
-    const enc = runDpapi(PS_PROTECT, plain.toString('base64'));
+    const enc = runDpapiNative(PS_PROTECT, 'protect', plain.toString('base64'));
     return { version: 2, protectedBy: DPAPI_MARKER, data: enc.toString('base64') };
   }
   return data;
@@ -166,7 +232,7 @@ export function unprotectJsonEnvelope(env) {
       return JSON.parse(bunDpapi.unprotect(Buffer.from(env.data, 'base64')).toString('utf8'));
     } catch { /* 回退到系统子进程方式 */ }
   }
-  const dec = runDpapi(PS_UNPROTECT, env.data);
+  const dec = runDpapiNative(PS_UNPROTECT, 'unprotect', env.data);
   return JSON.parse(dec.toString('utf8'));
 }
 
@@ -174,6 +240,16 @@ export function writeProtectedJson(file, data) {
   const payload = protectJsonData(data);
   writeJsonAtomic(file, payload, 0o600);
   restrictPrivateFileAcl(file);
+}
+
+/** 非阻断写入：加密/落盘失败返回 { ok:false, error } 而不抛异常（由调用方决定是否影响业务流程）。 */
+export function tryWriteProtectedJson(file, data) {
+  try {
+    writeProtectedJson(file, data);
+    return { ok: true, error: '' };
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 }
 
 /** 读取受保护 JSON。兼容旧版明文 JSON；返回值附带 needsMigration 供调用方立即重写加密。 */

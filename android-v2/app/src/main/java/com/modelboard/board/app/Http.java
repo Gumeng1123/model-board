@@ -69,6 +69,8 @@ public final class Http {
         try {
             URL u = new URL(url);
             conn = (HttpURLConnection) u.openConnection();
+            // 禁用 HTTP 响应缓存：防止 releases/latest 等接口被系统或网络中间代理缓存返回旧版本数据
+            conn.setUseCaches(false);
             conn.setInstanceFollowRedirects(followRedirects);
             conn.setConnectTimeout(Math.min(15000, timeoutMs));
             conn.setReadTimeout(timeoutMs);
@@ -78,6 +80,10 @@ public final class Http {
                     if (e.getKey() == null || e.getValue() == null) continue;
                     conn.setRequestProperty(e.getKey(), e.getValue());
                 }
+            }
+            if ("GET".equals(method)) {
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                conn.setRequestProperty("Pragma", "no-cache");
             }
             if (body != null && !"GET".equals(method)) {
                 conn.setRequestMethod(method);

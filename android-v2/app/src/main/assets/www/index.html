@@ -54,12 +54,14 @@
     }
     .acc-icon-svg { background: none; }
     .acc-icon-svg svg { width: 100%; height: 100%; display: block; border-radius: 10px; }
+    .acc-icon-svg .plat-logo-img { border-radius: 10px; }
 
     .plat-chip-icon {
       width: 20px; height: 20px; border-radius: 6px; flex: none;
       display: inline-flex; overflow: hidden;
     }
     .plat-chip-icon svg { width: 100%; height: 100%; display: block; border-radius: 6px; }
+    .plat-chip-icon .plat-logo-img { border-radius: 6px; }
     .acc-name { font-weight: 650; font-size: 14px; }
     .acc-tail { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
     .acc-del { margin-left: auto; color: var(--err); background: none; border: none; font-size: 12.5px; padding: 6px; cursor: pointer; }
@@ -80,7 +82,9 @@
     /* 扫码导入（凭证同步） */
     #scan-box { position: fixed; inset: 0; z-index: 60; display: none; flex-direction: column; background: #000; }
     .scan-mask { position: relative; flex: 1; overflow: hidden; }
-    #scan-video { width: 100%; height: 100%; object-fit: cover; }
+    #scan-video { width: 100%; height: 100%; object-fit: cover; opacity: 0; background: transparent; transition: opacity .2s ease; }
+    #scan-video.is-live { opacity: 1; }
+    .scan-err { display: none; margin: 0 24px 10px; padding: 10px 12px; border-radius: 10px; background: rgba(248,113,113,.12); border: 1px solid rgba(248,113,113,.35); color: #fca5a5; font-size: 12.5px; line-height: 1.5; }
     .scan-frame {
       position: absolute; left: 50%; top: 42%; transform: translate(-50%,-50%);
       width: 232px; height: 232px; border-radius: 18px;
@@ -94,8 +98,9 @@
     .scan-frame::before { left: -3px; top: -3px; border-right: none; border-bottom: none; }
     .scan-frame::after { right: -3px; bottom: -3px; border-left: none; border-top: none; }
     .scan-hint { position: absolute; left: 0; right: 0; top: calc(42% + 130px); text-align: center; color: #ddd; font-size: 13px; text-shadow: 0 1px 4px #000; }
-    .scan-actions { padding: 18px 24px calc(18px + env(safe-area-inset-bottom)); background: #000; }
-    .scan-actions .btn { width: 100%; background: #1a1a1a; border-color: #333; color: #eee; }
+    .scan-actions { display: flex; gap: 10px; padding: 14px 24px calc(16px + env(safe-area-inset-bottom)); background: #000; }
+    .scan-actions .btn { flex: 1; background: #1a1a1a; border-color: #333; color: #eee; }
+    .scan-actions .btn.is-primary { background: #4f46e5; border-color: #6366f1; color: #fff; }
     .cred-manual textarea { font-size: 11px; font-family: monospace; }
   </style>
 </head>
@@ -272,12 +277,15 @@
     <!-- 扫码层（凭证导入） -->
     <div id="scan-box">
       <div class="scan-mask">
-        <video id="scan-video" playsinline muted></video>
+        <video id="scan-video" playsinline webkit-playsinline muted autoplay></video>
         <div class="scan-frame"></div>
-        <div class="scan-hint" id="scan-hint">正在启动摄像头…</div>
+        <div class="scan-hint" id="scan-hint">正在检查相机权限…</div>
       </div>
+      <div class="scan-err" id="scan-err"></div>
       <div class="scan-actions">
         <button id="btn-scan-cancel" class="btn ghost">取消扫码</button>
+        <button id="btn-scan-retry" class="btn is-primary" style="display:none">重试</button>
+        <button id="btn-scan-settings" class="btn" style="display:none">去设置开启权限</button>
       </div>
     </div>
   </div>

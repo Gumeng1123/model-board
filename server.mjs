@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { BoardEngine, FIXED_PAGE_FILE } from './src/board.mjs';
-import { writeJsonAtomic } from './src/util.mjs';
+import { writeJsonAtomic, maskSensitiveText } from './src/util.mjs';
 import { loadOrCreateApiToken, checkDataDirPermissions } from './src/secure-store.mjs';
 import { createPhoneLink, addFirewallRule } from './src/phone-link.mjs';
 import { createCredExporter } from './src/cred-export.mjs';
@@ -562,7 +562,12 @@ export function createModelBoardServer(options = {}) {
       return sendJson(req, res, 404, { ok: false, error: 'Not found' });
     } catch (e) {
       const status = Number(e?.statusCode) || 500;
-      return sendJson(req, res, status, { ok: false, error: status === 500 ? '服务器内部错误' : (e?.message || String(e)) });
+      if (status === 500) {
+        try { console.error('[model-board] request failed:', e?.stack || e?.message || String(e)); } catch {}
+      }
+      // 本机接口需令牌鉴权：返回脱敏后的具体异常原因，避免前端只显示笼统的“服务器内部错误”而难以定位
+      const msg = maskSensitiveText(String(e?.message || e || '')).slice(0, 300);
+      return sendJson(req, res, status, { ok: false, error: msg || (status === 500 ? '服务器内部错误' : '请求失败') });
     }
   });
 

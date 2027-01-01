@@ -25,3 +25,6 @@ phone-link.json
 .env
 .env.*
 !.env.example
+
+# 根目录手工打包 APK 的签名副产物
+/ModelBoard-Mobile-*.apk.idsig

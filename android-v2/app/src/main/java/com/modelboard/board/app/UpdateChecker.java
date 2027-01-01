@@ -40,8 +40,18 @@ public final class UpdateChecker {
         public String publishedAt = "";
     }
 
-    /** 当前版本名（来自 BuildConfig）。 */
+    /** 当前版本名：优先读 PackageManager 系统真实值（不受手工 BuildConfig 漏改影响），回退 BuildConfig。 */
     public static String currentVersion() {
+        return currentVersion(null);
+    }
+
+    public static String currentVersion(Context ctx) {
+        if (ctx != null) {
+            try {
+                String v = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+                if (v != null && !v.trim().isEmpty()) return v.trim();
+            } catch (Throwable ignored) {}
+        }
         try {
             return BuildConfig.VERSION_NAME;
         } catch (Throwable t) {
@@ -50,6 +60,16 @@ public final class UpdateChecker {
     }
 
     public static int currentVersionCode() {
+        return currentVersionCode(null);
+    }
+
+    public static int currentVersionCode(Context ctx) {
+        if (ctx != null) {
+            try {
+                android.content.pm.PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                return android.os.Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
+            } catch (Throwable ignored) {}
+        }
         try {
             return BuildConfig.VERSION_CODE;
         } catch (Throwable t) {
@@ -78,17 +98,25 @@ public final class UpdateChecker {
 
     private static String normalize(String v) {
         String s = v == null ? "0" : v.trim().toLowerCase();
+        // 兼容 v2.3.1 / mobile-v2.3.1 等 tag 格式：优先提取首个 x.y.z 数字段
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)+)").matcher(s);
+        if (m.find()) return m.group(1);
         if (s.startsWith("v")) s = s.substring(1);
         return s.isEmpty() ? "0" : s;
     }
 
     /** 查询 GitHub 最新 Release。网络调用，勿在主线程执行。 */
     public static VersionInfo checkLatest() {
+        return checkLatest(null);
+    }
+
+    public static VersionInfo checkLatest(Context ctx) {
         VersionInfo out = new VersionInfo();
         try {
             java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
             headers.put("Accept", "application/vnd.github+json");
-            headers.put("User-Agent", "ModelBoard-Mobile/" + currentVersion());
+            headers.put("Cache-Control", "no-cache");
+            headers.put("User-Agent", "ModelBoard-Mobile/" + currentVersion(ctx));
             Http.Resp r = Http.get(LATEST_API, headers, 15000);
             if (r.status == 404) {
                 out.error = "仓库还没有发布过 Release";
@@ -126,7 +154,7 @@ public final class UpdateChecker {
                 return out;
             }
             out.ok = true;
-            out.hasUpdate = compareVersions(out.versionName, currentVersion()) > 0;
+            out.hasUpdate = compareVersions(out.versionName, currentVersion(ctx)) > 0;
             return out;
         } catch (Exception e) {
             out.error = "检查更新失败：" + e.getMessage();

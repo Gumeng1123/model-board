@@ -12,7 +12,7 @@ import { createEmptyUsageStore, recordUsageSample, buildUsageSummary } from './u
 import { AuthStore } from './auth-store.mjs';
 import { LoginManager } from './login.mjs';
 import { buildOauthGroupFromLogin, runWbCheckinWithAuthRefresh } from './login-board.mjs';
-import { readProtectedJson, writeProtectedJson } from './secure-store.mjs';
+import { readProtectedJson, tryWriteProtectedJson } from './secure-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const FIXED_PAGE_FILE = path.resolve(__dirname, '..', 'page', 'data.js');
@@ -151,10 +151,12 @@ export class BoardEngine {
 
     // 会话文件读取（自动迁移旧明文为 DPAPI/0600 保护）
     const sc = readProtectedJson(this.scnetPath, null);
+    this.scnetSessionLoadError = sc.error || '';
     this.scnetSession = sc.value && typeof sc.value === 'object' ? sc.value : { cookies: null, user: null };
     if (sc.needsMigration && sc.value) this.saveScnetSession();
 
     const ms = readProtectedJson(this.massPath, null);
+    this.massSessionLoadError = ms.error || '';
     this.massSession = ms.value && typeof ms.value === 'object' && ms.value.cookie ? ms.value : null;
     if (ms.needsMigration && this.massSession) this.saveMassSession();
 
@@ -218,15 +220,29 @@ export class BoardEngine {
 
   saveState() { writeJsonAtomic(this.statePath, this.state); }
   saveConfig() { writeJsonAtomic(this.configPath, this.config); }
-  saveScnetSession() { writeProtectedJson(this.scnetPath, this.scnetSession || { cookies: null, user: null }); }
-  saveMassSession() { if (this.massSession) writeProtectedJson(this.massPath, this.massSession); }
+  saveScnetSession() {
+    const r = tryWriteProtectedJson(this.scnetPath, this.scnetSession || { cookies: null, user: null });
+    if (r.ok) this.scnetSessionLoadError = '';
+    return r;
+  }
+  saveMassSession() {
+    if (!this.massSession) return { ok: true, error: '' };
+    const r = tryWriteProtectedJson(this.massPath, this.massSession);
+    if (r.ok) this.massSessionLoadError = '';
+    return r;
+  }
+
+  /** 会话落盘失败时的提示后缀（登录态在内存已生效，但需如实告知未持久化） */
+  static _persistNote(sr) {
+    return sr && !sr.ok ? `（注意：本地加密保存未成功，重启服务后可能需重新登录：${sr.error}）` : '';
+  }
 
   // ---------- 蚂蚁 Mass 套餐会话 ----------
 
   async getMassState(force = false) {
     const now = Date.now();
     if (!this.massSession?.cookie) {
-      return { bound: false, autoBind: true, credits: null, updatedAt: 0 };
+      return { bound: false, autoBind: true, credits: null, updatedAt: 0, ...(this.massSessionLoadError ? { sessionError: '本地会话解密失败：' + this.massSessionLoadError } : {}) };
     }
     if (!force && this.massCache.data && now - this.massCache.at < Math.max(30, this.config.refreshMinutes * 60) * 1000) {
       return this.massCache.data;
@@ -237,15 +253,18 @@ export class BoardEngine {
       this.massSession.tenantId = r.tenantId;
       this.massSession.updatedAt = now;
       this.massSession.lastSuccessAt = now;
-      this.saveMassSession();
+      // 先更新内存缓存与查询结果，再尝试持久化：本地保存失败绝不能把成功的套餐查询变成“查询失败”
+      const sr = this.saveMassSession();
       const data = {
         bound: true,
         sessionError: '',
+        ...(sr.ok ? {} : { persistWarning: '查询成功，但本地加密保存失败：' + sr.error }),
         user: {
           loginName: maskSensitiveText(this.massSession.userInfo?.loginName || ''),
         },
         credits: r.credits,
         updatedAt: now,
+        lastSuccessAt: now,
         lastAttemptAt: now,
         stale: false,
       };
@@ -280,10 +299,11 @@ export class BoardEngine {
     const r = await fetchMassPlans({ cookie, ...(tenantId ? { tenantId } : {}) });
     if (!r.ok) return { ok: false, message: r.error || '会话验证未通过，请确认 Cookie 已包含蚂蚁控制台登录态' };
     this.massSession = { cookie: r.cookie, tenantId: r.tenantId || tenantId || '', updatedAt: Date.now(), lastSuccessAt: Date.now(), source: 'manual-cookie', userInfo: this.massSession?.userInfo || {} };
-    this.saveMassSession();
+    const sr = this.saveMassSession();
     this.massCache = { at: 0, data: null };
-    this.logHistory({ type: 'bind', provider: 'mass', providerLabel: '蚂蚁 Mass', outcome: 'done', ok: true, message: `已绑定蚂蚁 Mass 套餐会话（读取到 ${r.credits.plans.filter(p => p.active).length} 个生效套餐）` });
-    return { ok: true, message: `绑定成功：读取到 ${r.credits.plans.filter(p => p.active).length} 个生效套餐，剩余 ${r.credits.totalRemaining} Credits` };
+    const msg = `绑定成功：读取到 ${r.credits.plans.filter(p => p.active).length} 个生效套餐，剩余 ${r.credits.totalRemaining} Credits` + BoardEngine._persistNote(sr);
+    this.logHistory({ type: 'bind', provider: 'mass', providerLabel: '蚂蚁 Mass', outcome: 'done', ok: true, message: msg });
+    return { ok: true, message: msg, ...(sr.ok ? {} : { persistWarning: sr.error }) };
   }
 
   unbindMass() {
@@ -301,9 +321,9 @@ export class BoardEngine {
         dataDir: this.dataDir,
         onSuccess: async ({ cookie, tenantId, credits }) => {
           this.massSession = { cookie, tenantId, updatedAt: Date.now(), lastSuccessAt: Date.now(), source: 'browser-login', userInfo: this.massSession?.userInfo || {} };
-          this.saveMassSession();
+          const sr = this.saveMassSession();
           this.massCache = { at: 0, data: null };
-          this.logHistory({ type: 'bind', provider: 'mass', providerLabel: '蚂蚁 Mass', outcome: 'done', ok: true, message: `已通过扫码登录绑定蚂蚁 Mass 套餐（${credits.plans.filter(p => p.active).length} 个生效套餐）` });
+          this.logHistory({ type: 'bind', provider: 'mass', providerLabel: '蚂蚁 Mass', outcome: 'done', ok: true, message: `已通过扫码登录绑定蚂蚁 Mass 套餐（${credits.plans.filter(p => p.active).length} 个生效套餐）` + BoardEngine._persistNote(sr) });
           await this.getMassState(true).catch(() => {});
           this.emitChange?.();
         },
@@ -324,10 +344,11 @@ export class BoardEngine {
     const s = await resolveSession(cookies);
     if (!s.ok) return { ok: false, message: s.error || '会话验证未通过' };
     this.scnetSession = { cookies: s.cookies, user: s.user, updatedAt: Date.now(), source: 'manual-cookie' };
-    this.saveScnetSession();
+    const sr = this.saveScnetSession();
     this.scnetCache.at = 0;
-    this.logHistory({ type: 'bind', provider: 'scnet', providerLabel: '国家超算 SCNet', outcome: 'done', ok: true, message: `已绑定 SCNet 平台会话（${maskSensitiveText(s.user.mobile || s.user.userName)}）` });
-    return { ok: true, message: `绑定成功：${s.user.userName}${s.user.mobile ? ' · ' + s.user.mobile : ''}` };
+    const msg = `绑定成功：${s.user.userName}${s.user.mobile ? ' · ' + s.user.mobile : ''}` + BoardEngine._persistNote(sr);
+    this.logHistory({ type: 'bind', provider: 'scnet', providerLabel: '国家超算 SCNet', outcome: 'done', ok: true, message: msg });
+    return { ok: true, message: msg, ...(sr.ok ? {} : { persistWarning: sr.error }) };
   }
 
   scnetSendSms(phone) {
@@ -343,10 +364,11 @@ export class BoardEngine {
     if (!s.ok) return { ok: false, message: s.error || '登录会话验证失败' };
     this.scnetSession = { cookies: s.cookies, user: s.user, updatedAt: Date.now(), source: 'sms' };
     this.smsLogin = null;
-    this.saveScnetSession();
+    const sr = this.saveScnetSession();
     this.scnetCache.at = 0;
-    this.logHistory({ type: 'bind', provider: 'scnet', providerLabel: '国家超算 SCNet', outcome: 'done', ok: true, message: `已通过短信登录绑定 SCNet（${maskSensitiveText(s.user.mobile || s.user.userName)}）` });
-    return { ok: true, message: `绑定成功：${s.user.userName}${s.user.mobile ? ' · ' + s.user.mobile : ''}` };
+    const msg = `绑定成功：${s.user.userName}${s.user.mobile ? ' · ' + s.user.mobile : ''}` + BoardEngine._persistNote(sr);
+    this.logHistory({ type: 'bind', provider: 'scnet', providerLabel: '国家超算 SCNet', outcome: 'done', ok: true, message: msg });
+    return { ok: true, message: msg, ...(sr.ok ? {} : { persistWarning: sr.error }) };
   }
 
   unbindScnet() {
@@ -634,13 +656,14 @@ export class BoardEngine {
           this.jobs.label = '正在领取国家超算 SCNet 每日福利…';
           this.emitChange?.();
           const r = await scnetCheckin(this.scnetSession).catch(e => ({ ok: false, outcome: 'failed', message: e.message }));
-          this.saveScnetSession();
+          const sr = this.saveScnetSession();
           this.scnetCache.at = 0;
           const okFlag = r.ok !== undefined ? Boolean(r.ok) : (r.outcome === 'claimed' || r.outcome === 'done');
-          const rec = { date: todayKey(), outcome: r.outcome, ok: okFlag, message: r.message || (okFlag ? '今日已领取' : ''), at: Date.now() };
+          const ckMsg = (r.message || (okFlag ? '今日已领取' : '')) + BoardEngine._persistNote(sr);
+          const rec = { date: todayKey(), outcome: r.outcome, ok: okFlag, message: ckMsg, at: Date.now() };
           this.state.scnet = rec;
           this.saveState();
-          results.push({ ...r, provider: 'scnet', ok: okFlag });
+          results.push({ ...r, provider: 'scnet', ok: okFlag, message: ckMsg });
           this.logHistory({
             type: trigger === 'schedule' ? 'schedule' : 'checkin',
             target: 'scnet', provider: 'scnet', providerLabel: '国家超算 SCNet',
