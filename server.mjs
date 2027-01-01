@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { BoardEngine, FIXED_PAGE_FILE } from './src/board.mjs';
 import { writeJsonAtomic } from './src/util.mjs';
 import { loadOrCreateApiToken, checkDataDirPermissions } from './src/secure-store.mjs';
+import { createPhoneLink, addFirewallRule } from './src/phone-link.mjs';
+import { createCredExporter } from './src/cred-export.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = '1.0.0';
@@ -119,6 +121,29 @@ export function createModelBoardServer(options = {}) {
       getSnapshot({ forceUpstream: false, bypassCache: true }).catch(() => {});
     }, 300);
   };
+
+  // 手机桥接（Phone Link）：独立端口监听局域网，二维码配对 + SSE 实时推送快照
+  const credExporter = createCredExporter({
+    engine,
+    authStore: engine.authStore,
+    logHistory: entry => engine.logHistory(entry),
+  });
+  const phoneLink = createPhoneLink({
+    engine,
+    getSnapshot,
+    dataDir,
+    logHistory: entry => engine.logHistory(entry),
+    credExporter,
+  });
+  const _baseGetSnapshot = getSnapshot;
+  getSnapshot = (async (opts = {}) => {
+    const snap = await _baseGetSnapshot(opts);
+    if (phoneLink.clientsCount > 0 && (opts.forceUpstream || opts.bypassCache)) {
+      phoneLink.broadcastSnapshot(snap);
+    }
+    return snap;
+  });
+  engine.refreshRunner = () => getSnapshot({ forceUpstream: true });
 
   function withTokenUrl(urlPathAndQuery) {
     return `http://127.0.0.1:${engine.port}${urlPathAndQuery}#token=${encodeURIComponent(token)}`;
@@ -317,6 +342,20 @@ export function createModelBoardServer(options = {}) {
           return;
         }
       }
+      if (p === '/assets/qrcode.min.js' && req.method === 'GET') {
+        const f = path.join(__dirname, 'page', 'vendor', 'qrcode.min.js');
+        if (fs.existsSync(f)) {
+          const c = readStaticCached(f);
+          const headers = {
+            ...securityHeaders(),
+            'content-type': 'application/javascript; charset=utf-8',
+            'cache-control': 'no-store',
+          };
+          if (acceptsGzip(req)) { headers['content-encoding'] = 'gzip'; headers['vary'] = 'Accept-Encoding'; res.writeHead(200, headers); res.end(c.gz); }
+          else { res.writeHead(200, headers); res.end(c.raw); }
+          return;
+        }
+      }
 
       // 所有 /api/* 一律校验能力令牌（含 GET 读接口）
       if (p.startsWith('/api/')) {
@@ -331,6 +370,7 @@ export function createModelBoardServer(options = {}) {
         return sendJson(req, res, 200, {
           service: 'model-board', version: VERSION, ok: true, port: engine.port,
           running: engine.jobs.running, pageTargetSet: Boolean(engine.pageFile),
+          phoneLink: { enabled: phoneLink.getInfo().enabled, running: phoneLink.getInfo().running, clients: phoneLink.clientsCount },
         });
       }
 
@@ -461,6 +501,51 @@ export function createModelBoardServer(options = {}) {
           await getSnapshot({ bypassCache: true }).catch(() => {});
           return sendJson(req, res, 200, { ok: reply.ok, receipt: reply });
         }
+        if (p === '/api/phone-link' && req.method === 'POST') {
+          const action = String(body.action || 'status');
+          if (action === 'status') {
+            return sendJson(req, res, 200, { ok: true, info: phoneLink.getInfo(), qrcode: phoneLink.qrcodePayload() });
+          }
+          if (action === 'enable' || action === 'disable') {
+            const info = await phoneLink.setEnabled(action === 'enable');
+            if (action === 'enable' && info.running) phoneLink.addFirewallRule(info.port);
+            engine.logHistory({
+              type: 'phone-link', target: 'phone-link', provider: 'phone-link', providerLabel: '手机桥接',
+              outcome: info.running || !info.enabled ? 'done' : 'failed', ok: Boolean(info.running || !info.enabled),
+              message: action === 'enable'
+                ? (info.running ? `已开启手机桥接（端口 ${info.port}）` : (info.startError || '手机桥接启动失败'))
+                : '已关闭手机桥接服务',
+            });
+            await getSnapshot({ bypassCache: true }).catch(() => {});
+            return sendJson(req, res, 200, { ok: action !== 'enable' || info.running, info: phoneLink.getInfo(), qrcode: phoneLink.qrcodePayload() });
+          }
+          if (action === 'rotate') {
+            const info = phoneLink.rotateToken();
+            return sendJson(req, res, 200, { ok: true, info, qrcode: phoneLink.qrcodePayload() });
+          }
+          if (action === 'firewall') {
+            const info = phoneLink.getInfo();
+            return sendJson(req, res, 200, addFirewallRule(info.port || 3458));
+          }
+          if (action === 'cred-export') {
+            // 创建一次性凭证导出会话并组装扫码字符串（需桥接已开启）
+            const info = phoneLink.getInfo();
+            if (!info.enabled || !info.running) {
+              return sendJson(req, res, 400, { ok: false, error: '请先开启手机桥接，再同步凭证到手机' });
+            }
+            const r = credExporter.createSession();
+            if (!r.ok) return sendJson(req, res, 400, r);
+            const qr = ['MODELBOARD-EXPORT', '1', (info.lanIps || []).join(','), String(info.port || ''), r.token, info.serverName || ''].join('|');
+            return sendJson(req, res, 200, { ok: true, token: r.token, counts: r.counts, expiresInMs: r.expiresInMs, qrcode: qr });
+          }
+          if (action === 'cred-revoke') {
+            return sendJson(req, res, 200, credExporter.revoke('已手动作废凭证导出会话'));
+          }
+          if (action === 'cred-status') {
+            return sendJson(req, res, 200, { ok: true, ...credExporter.status() });
+          }
+          return sendJson(req, res, 400, { ok: false, error: `不支持的操作：${action}` });
+        }
         if (p === '/api/shutdown') {
           sendJson(req, res, 200, { ok: true });
           setTimeout(async () => {
@@ -498,6 +583,7 @@ export function createModelBoardServer(options = {}) {
 
   async function close({ stopTimers = true } = {}) {
     if (stopTimers) engine.stopTimers?.();
+    try { phoneLink?.stop?.(); } catch {}
     try { engine.massLogin?.stop?.(); } catch {}
     try { await engine.loginManager?.cancelAll?.(); } catch {}
     clearTimeout(engine.emitChange?._t);
@@ -560,11 +646,13 @@ export function createModelBoardServer(options = {}) {
     if (initialSnapshot) {
       setTimeout(() => getSnapshot({ forceUpstream: false }).catch(() => {}), 300).unref?.();
     }
+    // 桥接此前已开启时随主服务自动拉起（engine.port 已就绪）
+    setTimeout(() => { phoneLink.start().catch(() => {}); }, 500).unref?.();
     return port;
   }
 
   return {
-    server, engine, token, dataDir, pageFile,
+    server, engine, token, dataDir, pageFile, phoneLink,
     getSnapshot, listenOnce, listenWithRetry, start, close,
   };
 }

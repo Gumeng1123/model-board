@@ -325,6 +325,92 @@
     barEl.querySelectorAll('.trend-col').forEach(c => c.classList.toggle('is-active', idx != null && Number(c.dataset.dayIdx) === idx));
   }
 
+  // ================= 积分 / Tokens 消耗统计模块 =================
+  function renderUsageDetail(detailEl, colEl) {
+    if (!detailEl) return;
+    const box = detailEl.closest ? detailEl.closest('.b-usage') : null;
+    let target = colEl;
+    if (!target && box && box.querySelector) {
+      target = box.querySelector('.usage-col.is-current') || (box.querySelectorAll('.usage-col') || []).slice(-1)[0];
+    }
+    if (!target || target.dataset == null || target.dataset.ucred === undefined) {
+      detailEl.innerHTML = '<div class="usage-detail-left"><span class="trend-detail-lbl">小时明细</span><span class="trend-detail-empty">暂无消耗明细</span></div>';
+      return;
+    }
+    const d = target.dataset;
+    detailEl.innerHTML = '<div class="usage-detail-left">' +
+      '<span class="trend-detail-lbl">' + esc(d.ulbl) + '</span>' +
+      '<span class="usage-mini-pill"><i style="background:#8b5cf6;"></i>积分/额度 <b>' + fmtFull(Number(d.ucred) || 0) + '</b></span>' +
+      '<span class="usage-mini-pill"><i style="background:#f59e0b;"></i>Tokens <b>' + fmtFull(Number(d.utok) || 0) + '</b></span>' +
+      (Number(d.uexp) > 0 ? '<span class="usage-exp-pill" title="积分/Token 过期清零不计入消耗">过期清零 ' + fmtFull(Number(d.uexp) || 0) + '</span>' : '') +
+      '</div><span class="trend-detail-hint">悬停或点按柱子查看对应小时</span>';
+  }
+
+  function buildUsageBlockHtml(u) {
+    if (!u || !u.totals) {
+      return '<div class="bx-head"><span class="bx-title">积分 / Tokens 消耗统计</span><span class="bx-sub">本地采样统计</span></div>' +
+        '<div class="usage-empty">消耗统计初始化中：后台每次刷新快照会自动记录余额差分，过一小段时间即可看到每小时与每天的积分 / Tokens 消耗。</div>';
+    }
+    const T = u.totals, M = u.meta || {};
+    const fmtD = ms => { const d = new Date(Number(ms)); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const fmtH = ms => String(new Date(Number(ms)).getHours()).padStart(2, '0') + ':00';
+    const curHStart = T && u.hourly24 && u.hourly24.length ? u.hourly24[u.hourly24.length - 1].h : (Date.now() - (Date.now() % 3600000));
+
+    const tile = (label, valObj, sub, accent) => '<div class="usage-kpi' + (accent ? ' is-' + accent : '') + '">' +
+      '<div class="usage-kpi-l">' + esc(label) + '</div>' +
+      '<div class="usage-kpi-v"><span class="uk-cred">' + fmtFull(valObj.credits) + '</span><small>积分</small>' +
+      '<span class="uk-sep">/</span><span class="uk-tok">' + fmtCompact(valObj.tokens) + '</span><small class="uk-tok-u">Tokens</small></div>' +
+      '<div class="usage-kpi-sub">' + sub + '</div></div>';
+
+    const prevLabel = fmtH(curHStart - 3600000) + '–' + fmtH(curHStart);
+    const todaySub = (M.todayPartial ? '自 ' + fmtD(M.todaySince) + ' 起统计 · ' : '') + 'Tokens ' + fmtFull(T.today.tokens);
+    const tiles = '<div class="usage-kpis">' +
+      tile('本小时累计', T.curHour, '已进行 ' + (M.curHourElapsedMin || 1) + ' 分钟', 'cred') +
+      tile('上一小时（' + prevLabel + '）', T.prevHour, '上一完整小时消耗', '') +
+      tile('今日累计', T.today, todaySub, 'brand') +
+      tile('昨日全天', T.yesterday, 'Tokens ' + fmtFull(T.yesterday.tokens), '') +
+      tile('近 ' + (M.validDays || 0) + ' 个完整日均值', T.avg7d, (M.validDays ? '按已完整统计的 ' + M.validDays + ' 天计算' : '完整日数据积累中'), 'tok') +
+      '</div>';
+
+    // 近 24 小时：积分与 Tokens 量级差异大，分两条独立比例柱带展示，共用同一小时选择
+    const h24 = Array.isArray(u.hourly24) ? u.hourly24 : [];
+    const maxCred = Math.max(1, ...h24.map(x => Number(x.cred) || 0));
+    const maxTok = Math.max(1, ...h24.map(x => Number(x.tok) || 0));
+    const axisTicks = h24.filter((_, i) => i % 6 === 0 || i === 23).map(x => '<span>' + (x.isCurrent ? '当前' : esc(x.label.slice(0, 2)) + '时') + '</span>').join('');
+    const barRow = (kind) => '<div class="usage-strip"><span class="usage-strip-l">' + (kind === 'cred' ? '积分' : 'Tokens') + '</span><div class="usage-bars">' +
+      h24.map((x, i) => {
+        const v = kind === 'cred' ? x.cred : x.tok;
+        const mx = kind === 'cred' ? maxCred : maxTok;
+        const pct = v > 0 ? Math.max(12, Math.round(v / mx * 100)) : 0;
+        return '<div class="usage-col' + (x.isCurrent ? ' is-current' : '') + '" data-idx="' + i + '" data-ulbl="' + esc(x.label) + '" data-ucred="' + x.cred + '" data-utok="' + x.tok + '" data-uexp="' + x.exp + '" tabindex="0" role="button" aria-label="' + esc(x.label) + ' 积分 ' + x.cred + '，Tokens ' + x.tok + '">' +
+          '<div class="usage-bar-track"><div class="usage-bar ' + kind + '" style="height:' + pct + '%;opacity:' + (v > 0 ? '1' : '0.18') + ';"></div></div></div>';
+      }).join('') + '</div></div>';
+
+    const chart = '<div class="usage-chart">' +
+      '<div class="usage-sub-title">近 24 小时逐小时消耗<span>积分与 Tokens 各自独立比例</span></div>' +
+      barRow('cred') + barRow('tok') +
+      '<div class="usage-axis">' + axisTicks + '</div>' +
+      '<div class="usage-detail" data-usage-detail></div>' +
+      '</div>';
+
+    const rows = Array.isArray(u.rows) ? u.rows : [];
+    const rowHtml = rows.length ? rows.map(r => {
+      const unitBadge = r.unit === 'tokens' ? '<span class="u-tag is-tok">Tokens</span>' : '<span class="u-tag is-cred">积分</span>';
+      const cell = v => '<td class="u-num">' + (Number(v) > 0 ? '<b>' + fmtFull(v) + '</b>' : '<span class="u-zero">0</span>') + '</td>';
+      const expTitle = r.expiredToday > 0 ? '今日过期清零 ' + fmtFull(r.expiredToday) + '（不计入消耗）' : '';
+      return '<tr title="' + esc(expTitle) + '"><td class="u-plat">' + unitBadge + '<span class="u-pn">' + esc(r.platName) + '</span>' + (r.account ? '<span class="u-acc">' + esc(r.account) + '</span>' : '') + '</td>' +
+        cell(r.curHour) + cell(r.prevHour) + cell(r.today) + cell(r.yesterday) + cell(r.avg7d) + '</tr>';
+    }).join('') : '<tr><td colspan="6" class="usage-empty-cell">尚无账号额度数据（或正在首次采样）</td></tr>';
+
+    const table = '<div class="usage-table-box">' +
+      '<div class="usage-sub-title">分平台 / 账号消耗明细<span>「日均」为近 ' + (M.validDays || 0) + ' 个完整日均值 · 过期清零不计入</span></div>' +
+      '<div class="usage-table-wrap"><table class="usage-table"><thead><tr><th>平台 / 账号</th><th>本小时</th><th>上一小时</th><th>今日</th><th>昨日</th><th>日均</th></tr></thead><tbody>' + rowHtml + '</tbody></table></div>' +
+      '</div>';
+
+    return '<div class="bx-head"><span class="bx-title">积分 / Tokens 消耗统计</span><span class="bx-sub">今日积分/额度 <b style="color:var(--accent-text);">' + fmtFull(T.today.credits) + '</b> · 今日 Tokens <b style="color:#d97706;">' + fmtFull(T.today.tokens) + '</b></span></div>' +
+      tiles + '<div class="usage-body">' + chart + table + '</div>';
+  }
+
   function buildOverviewBlocks(data) {
     trendDayDetails = [];
     const groups = Array.isArray(data.groups) ? data.groups : [];
@@ -472,7 +558,7 @@
       }).join('') : '<div class="kpi-sub">登录平台后展示各渠道实时额度对比</div>') + '</div>' +
       '<div class="tokens-strip"><span>SCNet 免费 Tokens</span><b>' + fmtFull(scnTokTotal) + ' Tokens</b></div>';
 
-    // 未来 14 天全平台到期趋势（积分与 Tokens 分口径堆叠展示）
+    // 未来 14 天全平台到期趋势（积分与 Tokens 分口径堆叠展示；明细按平台+账号拆分，注明积分归属账号）
     const DAY = 86400000;
     const today0 = new Date(now); today0.setHours(0, 0, 0, 0);
     const days = Array.from({ length: 14 }, (_, i) => {
@@ -482,6 +568,9 @@
     const tColorMap = { workbuddy: '#8b5cf6', 'workbuddy-ai': '#06b6d4', 'doubao-work': '#10b981', qwenwork: '#ec4899', mass: '#3b82f6', scnet: '#f59e0b' };
     const tShortMap = { workbuddy: 'WB 国内', 'workbuddy-ai': 'WB AI', 'doubao-work': '豆包工作', qwenwork: '千问办公', mass: '蚂蚁 Mass', scnet: 'SCNet' };
     for (const g of groups) {
+      const singleAcc = (g.accounts && g.accounts.length === 1) ? String(g.accounts[0].user || '') : '';
+      const pName = tShortMap[g.key] || g.title.replace(/（.*）/, '').replace(' Doubao Work', '');
+      const pColor = tColorMap[g.key] || '#6366f1';
       const exList = Array.isArray(g.expiry) ? g.expiry : (g.expiry ? [g.expiry] : []);
       for (const e of exList) {
         if (!e || e.empty || !Array.isArray(e.allBatches)) continue;
@@ -493,13 +582,29 @@
           if (amt <= 0) continue;
           const u = String(b.unit || e.unit || 'credits');
           const isTok = /token/i.test(u);
-          const p = d.plats[g.key] || (d.plats[g.key] = {
-            name: tShortMap[g.key] || g.title.replace(/（.*）/, '').replace(' Doubao Work', ''),
-            color: tColorMap[g.key] || '#6366f1',
-            cred: 0, credUnit: u, tok: 0
-          });
-          if (isTok) { d.tokens += amt; p.tok += amt; }
-          else { d.amount += amt; p.cred += amt; p.credUnit = u; }
+          if (isTok) d.tokens += amt; else d.amount += amt;
+          // 按批次明细拆出归属账号；无明细时回退单账号标签，避免聚合后看不出是哪个账号
+          const rows = Array.isArray(b.items) && b.items.length ? b.items : [{}];
+          const byAcc = new Map();
+          for (const it of rows) {
+            const acc = String((it && it.account) || singleAcc || '').trim();
+            byAcc.set(acc, (byAcc.get(acc) || 0) + (Number(it && it.amount) || 0));
+          }
+          let shared = 0;
+          for (const [acc, part] of byAcc) {
+            if (part <= 0) continue;
+            shared += part;
+            const key = g.key + '|' + acc;
+            const p = d.plats[key] || (d.plats[key] = { name: pName, color: pColor, platKey: g.key, acc, cred: 0, credUnit: u, tok: 0 });
+            if (isTok) p.tok += part;
+            else { p.cred += part; p.credUnit = u; }
+          }
+          if (shared <= 0) {
+            const acc = singleAcc;
+            const key = g.key + '|' + acc;
+            const p = d.plats[key] || (d.plats[key] = { name: pName, color: pColor, platKey: g.key, acc, cred: 0, credUnit: u, tok: 0 });
+            if (isTok) p.tok += amt; else { p.cred += amt; p.credUnit = u; }
+          }
         }
       }
     }
@@ -513,7 +618,14 @@
         const credH = d.amount > 0 ? (d.tokens > 0 ? Math.max(20, Math.round(d.amount / maxDay * 72)) : Math.max(7, Math.round(d.amount / maxDay * 100))) : 0;
         const tokH = d.tokens > 0 ? (d.amount > 0 ? 24 : 36) : 0;
         const h = (d.amount > 0 || d.tokens > 0) ? (credH + tokH) : 1.5;
-        const pl = Object.values(d.plats).filter(p => p.cred > 0).sort((a, b) => b.cred - a.cred);
+        const pl = [];
+        for (const p of Object.values(d.plats)) {
+          if (p.cred <= 0) continue;
+          const hit = pl.find(x => x.platKey === p.platKey);
+          if (hit) hit.cred += p.cred;
+          else pl.push({ platKey: p.platKey, name: p.name, color: p.color, cred: p.cred });
+        }
+        pl.sort((a, b) => b.cred - a.cred);
         let segs = pl.map(p => {
           const sh = credH > 0 ? Math.max(0, (p.cred / d.amount) * credH / h * 100) : 0;
           return '<div class="trend-seg" style="height:' + sh.toFixed(2) + '%;background:' + p.color + ';"></div>';
@@ -525,8 +637,10 @@
         const amtHtml = '<span class="trend-amt-tok">' + (d.tokens > 0 ? fmtToks(d.tokens) : '') + '</span><span class="trend-amt-cred">' + (d.amount > 0 ? fmtCompact(Math.round(d.amount * 100) / 100) : '') + '</span>';
         const tipRows = Object.values(d.plats).sort((a, b) => (b.cred + b.tok) - (a.cred + a.tok)).map(p => {
           const rows = [];
-          if (p.cred > 0) rows.push('<span class="trend-pill"><i style="background:' + p.color + ';"></i>' + esc(p.name) + '<b>' + fmtFull(Math.round(p.cred * 100) / 100) + ' ' + esc(p.credUnit) + '</b></span>');
-          if (p.tok > 0) rows.push('<span class="trend-pill"><i style="background:#f59e0b;"></i>' + esc(p.name) + ' Tokens<b>' + fmtFull(p.tok) + '</b></span>');
+          const fullName = p.name + (p.acc ? ' · ' + p.acc : '');
+          const accTag = p.acc ? '<span class="trend-pill-acc" title="归属账号：' + esc(p.acc) + '">· ' + esc(p.acc) + '</span>' : '';
+          if (p.cred > 0) rows.push('<span class="trend-pill" title="' + esc(fullName + '：' + fmtFull(Math.round(p.cred * 100) / 100) + ' ' + p.credUnit) + '"><i style="background:' + p.color + ';"></i>' + esc(p.name) + accTag + '<b>' + fmtFull(Math.round(p.cred * 100) / 100) + ' ' + esc(p.credUnit) + '</b></span>');
+          if (p.tok > 0) rows.push('<span class="trend-pill" title="' + esc(fullName + ' Tokens：' + fmtFull(p.tok)) + '"><i style="background:#f59e0b;"></i>' + esc(p.name) + accTag + ' Tokens<b>' + fmtFull(p.tok) + '</b></span>');
           return rows.join('');
         }).join('');
         trendDayDetails.push({ lbl, hasVal: d.amount > 0 || d.tokens > 0, html: tipRows || '<span class="trend-detail-empty">当日无到期批次</span>' });
@@ -536,9 +650,9 @@
           '<div class="trend-lbl">' + (i === 0 ? '今天' : lbl) + '</div></div>';
       }).join('') + '</div>' +
       '<div class="trend-detail" data-trend-detail aria-live="polite"></div>' +
-      '<div class="trend-legend">' + [['WB 国内', '#8b5cf6'], ['WB AI', '#06b6d4'], ['豆包工作', '#10b981'], ['SCNet', '#f59e0b'], ['千问办公', '#ec4899'], ['蚂蚁 Mass', '#3b82f6']].map(([n, c]) => '<span><i style="background:' + c + ';"></i>' + n + '</span>').join('') + '<span class="trend-legend-note">柱高按积分量级比例，金色段为 Tokens 独立口径</span></div>';
+      '<div class="trend-legend">' + [['WB 国内', '#8b5cf6'], ['WB AI', '#06b6d4'], ['豆包工作', '#10b981'], ['SCNet', '#f59e0b'], ['千问办公', '#ec4899'], ['蚂蚁 Mass', '#3b82f6']].map(([n, c]) => '<span><i style="background:' + c + ';"></i>' + n + '</span>').join('') + '<span class="trend-legend-note">柱高按积分量级比例，金色段为 Tokens 独立口径 · 明细注明归属账号</span></div>';
 
-    return [b1, b2, b3, b4];
+    return [b1, b2, b3, b4, buildUsageBlockHtml(data.usage)];
   }
 
   // ================= 增量渲染引擎 =================
@@ -698,6 +812,45 @@
         const bars = col.closest('.trend-bars');
         if (bars && col.dataset.dayIdx != null) renderTrendDetail(bars, Number(col.dataset.dayIdx));
       }
+      if (e.key === 'Escape') document.querySelectorAll('[data-usage-detail]').forEach(el => renderUsageDetail(el, null));
+    });
+
+    // 消耗统计：积分 / Tokens 两条柱带共享同一小时索引联动
+    const setUsageActive = (wrap, idx) => {
+      if (!wrap || !wrap.querySelectorAll) return;
+      wrap.querySelectorAll('.usage-col').forEach(c => { if (c.classList) c.classList.toggle('is-active', idx != null && Number(c.dataset.idx) === Number(idx)); });
+    };
+    document.addEventListener('mouseover', e => {
+      const col = e.target && e.target.closest ? e.target.closest('.usage-col') : null;
+      if (!col) return;
+      const wrap = col.closest('.b-usage');
+      if (!wrap || !wrap.querySelector) return;
+      setUsageActive(wrap, col.dataset.idx);
+      renderUsageDetail(wrap.querySelector('[data-usage-detail]'), col);
+    });
+    document.addEventListener('mouseout', e => {
+      const col = e.target && e.target.closest ? e.target.closest('.usage-col') : null;
+      if (!col) return;
+      const to = e.relatedTarget;
+      if (to && to.closest && to.closest('.usage-col')) return;
+      const wrap = col.closest('.b-usage');
+      setUsageActive(wrap, null);
+      if (wrap && wrap.querySelector) renderUsageDetail(wrap.querySelector('[data-usage-detail]'), null);
+    });
+    document.addEventListener('focusin', e => {
+      const col = e.target && e.target.closest ? e.target.closest('.usage-col') : null;
+      if (!col) return;
+      const wrap = col.closest('.b-usage');
+      if (!wrap || !wrap.querySelector) return;
+      setUsageActive(wrap, col.dataset.idx);
+      renderUsageDetail(wrap.querySelector('[data-usage-detail]'), col);
+    });
+    document.addEventListener('focusout', e => {
+      const col = e.target && e.target.closest ? e.target.closest('.usage-col') : null;
+      if (!col) return;
+      const wrap = col.closest('.b-usage');
+      setUsageActive(wrap, null);
+      if (wrap && wrap.querySelector) renderUsageDetail(wrap.querySelector('[data-usage-detail]'), null);
     });
   }
 
@@ -716,11 +869,11 @@
       container._skeletonReady = true;
     }
 
-    // 1. 顶部总览：4 块独立 Bento 各自按内容签名增量更新
+    // 1. 顶部总览：5 块独立 Bento 各自按内容签名增量更新
     const ovRoot = container.querySelector('#mb-overview');
     const blocks = buildOverviewBlocks(data);
-    const bKeys = ['ov-b1', 'ov-b2', 'ov-b3', 'ov-b4'];
-    const bSpan = ['bento-4 b-ck', 'bento-4 b-due', 'bento-4 b-bar', 'bento-12 b-trend'];
+    const bKeys = ['ov-b1', 'ov-b2', 'ov-b3', 'ov-b4', 'ov-b5'];
+    const bSpan = ['bento-4 b-ck', 'bento-4 b-due', 'bento-4 b-bar', 'bento-12 b-trend', 'bento-12 b-usage'];
     let ovChanged = false;
     blocks.forEach((html, i) => {
       let box = ovRoot.querySelector('[data-bento="' + bKeys[i] + '"]');
@@ -735,9 +888,10 @@
       const sig = i === 0 ? (data.summary.totalChecked + '/' + data.summary.totalCheckTargets + '|' + (data.summary.autoMagpie ? '1' : '0') + (data.summary.autoScnet ? '1' : '0') + '|' + (data.summary.nextRunAt || 0) + '|' + data.groups.filter(g => g.checkinSupported).map(g => (g.summary ? g.summary.checked + '/' + g.summary.count : (g.checkin && g.checkin.state))).join(',') + '|' + (gBoundKey(data))) : (i === 3 ? html.replace(/style="height:[^"]+"/g, m => m) : html);
       if (patchRegion(box, sig, html)) ovChanged = true;
     });
-    // 保持 4 块顺序（仅在顺序变化时移动对应节点）
+    // 保持 5 块顺序（仅在顺序变化时移动对应节点）
     reconcileChildren(ovRoot, bKeys.map(k => ovRoot.querySelector('[data-bento="' + k + '"]')).filter(Boolean));
     ovRoot.querySelectorAll('[data-trend-detail]').forEach(dEl => { if (!dEl.innerHTML) renderTrendDetail(dEl.closest('.b-trend')?.querySelector('.trend-bars'), null); });
+    ovRoot.querySelectorAll('[data-usage-detail]').forEach(dEl => { if (!dEl.innerHTML) renderUsageDetail(dEl, null); });
     const nrEl = ovRoot.querySelector('[data-next-run]');
     if (nrEl && Number(nrEl.dataset.nextRun) !== Number(data.summary?.nextRunAt || 0)) nrEl.dataset.nextRun = data.summary.nextRunAt || 0;
     if (ovChanged) {

@@ -8,6 +8,7 @@ import { scnetOverview, scnetCheckin, parseCookieInput, resolveSession, createSc
 import { fetchMassPlans, normalizeCookieHeader, MassBrowserLogin } from './mass.mjs';
 import { findDoubaoClient, launchDoubaoClient, runDoubaoClientCheckin } from './doubao-client.mjs';
 import { buildExpirySummary } from './expiry.mjs';
+import { createEmptyUsageStore, recordUsageSample, buildUsageSummary } from './usage.mjs';
 import { AuthStore } from './auth-store.mjs';
 import { LoginManager } from './login.mjs';
 import { buildOauthGroupFromLogin, runWbCheckinWithAuthRefresh } from './login-board.mjs';
@@ -134,6 +135,10 @@ export class BoardEngine {
     this.statePath = path.join(this.dataDir, 'state.json');
     this.scnetPath = path.join(this.dataDir, 'scnet-session.json');
     this.massPath = path.join(this.dataDir, 'mass-session.json');
+    this.usagePath = path.join(this.dataDir, 'usage.json');
+    this.usageLastSaveAt = 0;
+    const savedUsage = readJsonSafe(this.usagePath, null);
+    this.usageData = (savedUsage && typeof savedUsage === 'object' && savedUsage.last && savedUsage.hours) ? savedUsage : createEmptyUsageStore();
     // 快照输出固定为服务端计算的 page/data.js，HTTP 客户端不可更改
     this.pageFile = pageFile ? path.resolve(pageFile) : FIXED_PAGE_FILE;
     this.pageReceipt = null;
@@ -518,6 +523,19 @@ export class BoardEngine {
       outcome: h.outcome, message: maskSensitiveText(h.message || ''), trigger: h.trigger || '',
     }));
 
+    // 积分 / Tokens 消耗采样：失败不阻塞主快照；无消耗时每 60 秒最多落盘一次，有消耗立即落盘
+    let usageSummary = null;
+    try {
+      const rec = recordUsageSample(this.usageData, groups, now);
+      if (rec.changed && (rec.consumptionFound || now - this.usageLastSaveAt >= 60_000)) {
+        writeJsonAtomic(this.usagePath, this.usageData);
+        this.usageLastSaveAt = now;
+      }
+      usageSummary = buildUsageSummary(this.usageData, now);
+    } catch (e) {
+      usageSummary = null;
+    }
+
     return {
       generated: new Date().toISOString(),
       version: '1.0.0',
@@ -532,6 +550,7 @@ export class BoardEngine {
       },
       jobs: { ...this.jobs },
       groups,
+      usage: usageSummary,
       history: publicHistory,
     };
   }

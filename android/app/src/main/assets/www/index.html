@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1020">
+  <title>积分看板</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ========== 绑定页 ========== -->
+    <section id="view-bind" class="view">
+      <div class="bind-hero">
+        <div class="bind-logo">
+          <svg viewBox="0 0 32 32" width="46" height="46" aria-hidden="true">
+            <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/>
+            </linearGradient></defs>
+            <rect width="32" height="32" rx="9" fill="url(#lg)"/>
+            <rect x="6" y="15" width="4.5" height="10" rx="1.8" fill="#fff"/>
+            <rect x="12.8" y="10" width="4.5" height="15" rx="1.8" fill="#fff"/>
+            <rect x="19.6" y="6" width="4.5" height="19" rx="1.8" fill="#fff"/>
+          </svg>
+        </div>
+        <h1>积分看板</h1>
+        <p class="bind-sub">绑定电脑端 ModelBoard，实时查看各模型渠道额度、到期与签到状态</p>
+      </div>
+
+      <div class="bind-card">
+        <button id="btn-scan" class="btn primary big">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M3 12h18"/>
+          </svg>
+          扫码绑定电脑
+        </button>
+        <div class="bind-divider"><span>或手动输入</span></div>
+        <label for="manual-addr">电脑局域网地址（如 192.168.1.8:3458）</label>
+        <input id="manual-addr" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.8:3458">
+        <label for="manual-token">配对码（电脑端「手机绑定」弹窗中查看）</label>
+        <input id="manual-token" type="text" autocomplete="off" placeholder="粘贴配对码 Token">
+        <button id="btn-manual" class="btn ghost big">手动连接</button>
+      </div>
+
+      <div class="bind-tips">
+        <strong>绑定步骤</strong>
+        <ol>
+          <li>电脑端打开看板面板 → 右上角「手机绑定」→ 开启手机桥接</li>
+          <li>手机与电脑连接<strong>同一 Wi-Fi</strong></li>
+          <li>用本 App 扫描电脑上的二维码</li>
+        </ol>
+      </div>
+
+      <div id="scan-box" style="display:none">
+        <div class="scan-mask">
+          <video id="scan-video" playsinline muted></video>
+          <div class="scan-frame"></div>
+          <div class="scan-hint" id="scan-hint">正在启动摄像头…</div>
+        </div>
+        <div class="scan-actions">
+          <button id="btn-scan-cancel" class="btn ghost">取消扫码</button>
+        </div>
+      </div>
+
+      <div id="bind-msg" class="bind-msg" aria-live="polite"></div>
+    </section>
+
+    <!-- ========== 看板页 ========== -->
+    <section id="view-board" class="view" style="display:none">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="tb-title" id="hd-server">ModelBoard</div>
+          <div class="tb-sub">更新于 <span id="hd-time">-</span></div>
+        </div>
+        <div class="tb-actions">
+          <button id="btn-refresh" class="icon-btn" title="强制刷新" aria-label="强制刷新">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/>
+            </svg>
+          </button>
+          <button id="btn-unbind" class="icon-btn" title="解绑电脑" aria-label="解绑电脑">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 连接状态横幅 -->
+      <div id="conn-banner" class="conn ok" role="status">
+        <span class="conn-dot" aria-hidden="true"></span>
+        <span id="conn-text">已连接 · 实时推送中</span>
+      </div>
+
+      <div id="job-banner" class="job-banner" style="display:none" role="status"></div>
+
+      <!-- 总览卡 -->
+      <div class="sum-grid">
+        <div class="sum-card">
+          <div class="sum-num" id="sum-total">-</div>
+          <div class="sum-label">今日已签到 / 目标</div>
+        </div>
+        <div class="sum-card">
+          <div class="sum-num" id="sum-credits">-</div>
+          <div class="sum-label">今日签到积分</div>
+        </div>
+      </div>
+      <div class="next-run" id="sum-next"></div>
+
+      <!-- 渠道卡片列表 -->
+      <div id="groups"></div>
+
+      <!-- 用量 -->
+      <div class="card">
+        <div class="card-head"><span class="card-title">近 24 小时消耗</span><span class="muted" id="usage-sub"></span></div>
+        <div id="usage-chart" class="usage-chart"></div>
+        <div class="usage-legend">
+          <span><i class="lg-dot" style="background:var(--acc)"></i>credits</span>
+          <span><i class="lg-dot" style="background:var(--ok)"></i>tokens(千)</span>
+          <span><i class="lg-dot" style="background:var(--warn)"></i>过期清零(千)</span>
+        </div>
+        <div class="usage-avg" id="usage-avg"></div>
+      </div>
+
+      <!-- 运行记录 -->
+      <div class="card">
+        <div class="card-head"><span class="card-title">运行记录</span></div>
+        <div id="history-list"></div>
+      </div>
+
+      <footer class="foot">ModelBoard 手机端 · 数据来自本机电脑端服务，仅同局域网可见</footer>
+    </section>
+
+    <!-- Toast -->
+    <div id="toasts" aria-live="polite"></div>
+  </div>
+
+  <script src="vendor/jsQR.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

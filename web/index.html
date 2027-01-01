@@ -20,6 +20,8 @@
       <div class="btn-row">
         <button type="button" class="primary" data-action="checkin" data-target="all" title="自动签到 WorkBuddy 与 SCNet 接口渠道（豆包请使用卡片上的「客户端签到」）">一键接口签到</button>
         <button type="button" id="btn-refresh" data-action="refresh">刷新数据</button>
+        <button type="button" data-action="open-phone-link">手机绑定</button>
+        <button type="button" id="btn-open-cred-export">同步到手机</button>
         <button type="button" data-action="open-settings">定时设置</button>
         <button type="button" class="icon-btn ghost-btn" id="btn-theme" title="切换深色 / 浅色主题">🌙</button>
       </div>
@@ -124,7 +126,86 @@
     </div>
   </div>
 
-  
+  <!-- 手机桥接（扫码绑定）弹窗 -->
+  <div class="modal-mask" id="modal-phone" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modal-phone-title">
+    <div class="modal" tabindex="-1" style="max-width:520px">
+      <h3 id="modal-phone-title">手机 App 绑定</h3>
+      <div id="phone-off-box" style="display:none">
+        <p class="muted" style="font-size:12.5px;line-height:1.7;margin-top:0">
+          开启后，同一局域网内的手机 App 可通过扫码绑定本机看板，实时接收额度快照、执行签到与刷新。
+          桥接服务使用<strong>独立配对码</strong>（与面板令牌隔离），关闭开关立即断开所有手机连接。
+        </p>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="primary" id="btn-phone-enable">开启手机桥接</button>
+        </div>
+      </div>
+      <div id="phone-on-box" style="display:none">
+        <div id="phone-qr-wrap" style="display:flex;justify-content:center;padding:10px 0 6px">
+          <div id="phone-qr" style="background:#fff;padding:10px;border-radius:12px;line-height:0"></div>
+        </div>
+        <p class="muted" style="text-align:center;font-size:12px;margin:4px 0 10px">
+          在手机 App 中点击「扫码绑定」对准二维码；二维码 5 分钟内有效可重复使用
+        </p>
+        <div id="phone-conn-status" class="login-status" aria-live="polite" style="margin-bottom:8px"></div>
+        <label style="font-size:12px;color:var(--muted)">连接信息（App 无法扫码时可手动输入）</label>
+        <div class="mono" style="font-size:12px;background:var(--card-2,var(--card));border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:6px 0 10px;line-height:1.8">
+          <div>地址 IP：<span id="phone-ips">-</span></div>
+          <div>端口 Port：<span id="phone-port">-</span></div>
+          <div>配对码 Token：<span id="phone-token">-</span></div>
+        </div>
+        <div id="phone-fw-hint" class="muted" style="font-size:11.5px;line-height:1.6;margin-bottom:10px"></div>
+        <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <button type="button" class="ghost" id="btn-phone-firewall">添加防火墙放行</button>
+          <div class="btn-row" style="gap:8px">
+            <button type="button" class="ghost" id="btn-phone-rotate">重置配对码</button>
+            <button type="button" class="ghost" id="btn-phone-disable">关闭桥接</button>
+          </div>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="ghost" data-close-modal="modal-phone">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 凭证同步到手机（一次性导出会话） -->
+  <div class="modal-mask" id="modal-cred-export" style="display:none" role="dialog" aria-modal="true" aria-labelledby="cred-export-title">
+    <div class="modal" tabindex="-1" style="max-width:480px">
+      <h3 id="cred-export-title">同步凭证到手机（独立版 App）</h3>
+      <div id="cred-export-step-btn" style="display:none">
+        <p class="muted" style="font-size:12.5px;line-height:1.7;margin-top:0">
+          把电脑端已登录的全部平台凭证<strong>加密同步</strong>到手机的独立版 App，免去逐平台手动粘贴。
+          凭证以 AES-256-GCM 密文经局域网传输，密钥由二维码令牌派生，不会明文出现在网络中。
+        </p>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="primary" id="btn-cred-export-start">生成同步二维码</button>
+        </div>
+      </div>
+      <div id="cred-export-step-qr" style="display:none">
+        <div style="display:flex;justify-content:center;padding:10px 0 6px">
+          <div id="cred-qr" style="background:#fff;padding:10px;border-radius:12px;line-height:0"></div>
+        </div>
+        <p class="muted" style="text-align:center;font-size:12px;margin:4px 0 10px">
+          手机独立版 App → 账号页 → 「扫码导入」，对准二维码；<br>
+          <strong id="cred-expire-hint">2 分钟内有效，仅可使用一次</strong>
+        </p>
+        <div id="cred-export-status" class="login-status" aria-live="polite" style="margin-bottom:8px"></div>
+        <details style="margin-bottom:8px">
+          <summary style="color:var(--muted);font-size:12px;cursor:pointer">手机无法扫码？复制同步密文，到手机账号页「粘贴同步密文」导入</summary>
+          <textarea id="cred-manual-payload" readonly style="width:100%;height:84px;margin-top:6px;font-size:11px;font-family:monospace;background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></textarea>
+          <button type="button" class="ghost" id="btn-cred-copy" style="margin-top:6px">复制密文</button>
+        </details>
+        <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <button type="button" class="ghost" id="btn-cred-revoke">作废二维码</button>
+          <button type="button" class="ghost" id="btn-cred-regen">重新生成</button>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+        <button type="button" class="ghost" data-close-modal="modal-cred-export">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 通用官方登录弹窗 -->
   <div class="modal-mask" id="modal-login" style="display:none" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
     <div class="modal" tabindex="-1">
@@ -173,6 +254,7 @@
   </div>
 
   <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <script src="/assets/qrcode.min.js?v=1"></script>
   <script src="/assets/render.js?v=7"></script>
   <script>
     window.BOARD_FULL_MODE = true;
@@ -512,6 +594,8 @@
           $('modal-settings').style.display = 'flex';
         } else if (action === 'open-external') {
           window.open(btn.dataset.url, '_blank', 'noopener');
+        } else if (action === 'open-phone-link') {
+          openPhoneModal();
         }
       } catch (err) {
         toast('操作失败：' + err.message, true);
@@ -620,6 +704,221 @@
         toast('定时与自动签到设置已保存');
         await load(false);
       } catch (e) { toast('保存失败：' + e.message, true); }
+    });
+
+    // ---------- 手机桥接（扫码绑定） ----------
+    let phoneClientCount = -1;
+    function maskToken(t) {
+      const s = String(t || '');
+      if (s.length <= 10) return s;
+      return s.slice(0, 6) + '…' + s.slice(-4);
+    }
+    function paintPhoneInfo(info, qrcodeText) {
+      if (!info) return;
+      $('phone-port').textContent = info.port ? String(info.port) : '未启动';
+      $('phone-token').textContent = maskToken(info.token);
+      $('phone-ips').textContent = (info.lanIps || []).join('  /  ') || '未检测到局域网网卡';
+      const st = $('phone-conn-status');
+      if (!info.running) {
+        st.textContent = info.startError ? ('✗ ' + info.startError) : '桥接服务未运行';
+        st.className = 'login-status err';
+      } else {
+        phoneClientCount = info.clients;
+        st.textContent = `✓ 桥接运行中（端口 ${info.port}）· 已连接设备：${info.clients} 台`;
+        st.className = 'login-status ok';
+      }
+      const fw = $('phone-fw-hint');
+      fw.textContent = info.platform === 'win32'
+        ? '若手机无法连接：点击「添加防火墙放行」并在 UAC 弹窗点击「是」，放行 TCP ' + (info.port || 3458) + ' 端口入站；手机与电脑必须处于同一局域网（路由器开「AP 隔离」时无法互连）。'
+        : '手机无法连接时请检查系统防火墙是否放行 TCP ' + (info.port || 3458) + ' 入站；手机与电脑必须处于同一局域网。';
+      // 渲染二维码
+      const qrBox = $('phone-qr');
+      qrBox.innerHTML = '';
+      if (qrcodeText && typeof window.qrcode === 'function') {
+        try {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(qrcodeText, 'Byte');
+          qr.make();
+          qrBox.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+          const svg = qrBox.querySelector('svg');
+          if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
+        } catch (e) {
+          qrBox.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请使用下方手动输入方式</div>';
+        }
+      }
+    }
+    async function phoneApi(action, extra = {}) {
+      return api('/api/phone-link', { action, ...extra });
+    }
+    async function refreshPhonePanel() {
+      try {
+        const r = await phoneApi('status');
+        const on = r.info?.enabled;
+        $('phone-off-box').style.display = on ? 'none' : '';
+        $('phone-on-box').style.display = on ? '' : 'none';
+        if (on) paintPhoneInfo(r.info, r.qrcode);
+      } catch (e) {
+        toast('读取手机桥接状态失败：' + e.message, true);
+      }
+    }
+    function openPhoneModal() {
+      $('modal-phone').style.display = 'flex';
+      refreshPhonePanel();
+      clearInterval(window._phoneInfoTimer);
+      window._phoneInfoTimer = setInterval(() => {
+        if ($('modal-phone').style.display !== 'flex') { clearInterval(window._phoneInfoTimer); return; }
+        phoneApi('status').then(r => {
+          if (r.info?.enabled && r.info?.running) {
+            phoneClientCount = r.info.clients;
+            const st = $('phone-conn-status');
+            st.textContent = `✓ 桥接运行中（端口 ${r.info.port}）· 已连接设备：${r.info.clients} 台`;
+            st.className = 'login-status ok';
+          }
+        }).catch(() => {});
+      }, 3000);
+    }
+    $('btn-phone-enable').addEventListener('click', async () => {
+      const btn = $('btn-phone-enable');
+      btn.disabled = true;
+      btn.textContent = '正在开启…';
+      try {
+        const r = await phoneApi('enable');
+        $('phone-off-box').style.display = 'none';
+        $('phone-on-box').style.display = '';
+        paintPhoneInfo(r.info, r.qrcode);
+        toast(r.info?.running ? '手机桥接已开启，请用 App 扫码绑定' : (r.info?.startError || '桥接启动失败'), !r.info?.running, 7000);
+        await load(false);
+      } catch (e) {
+        toast('开启失败：' + e.message, true);
+      } finally {
+        btn.disabled = false; btn.textContent = '开启手机桥接';
+      }
+    });
+    $('btn-phone-disable').addEventListener('click', async () => {
+      if (!confirm('确定关闭手机桥接吗？所有已连接的手机将立即断开。')) return;
+      try {
+        await phoneApi('disable');
+        $('phone-off-box').style.display = '';
+        $('phone-on-box').style.display = 'none';
+        toast('已关闭手机桥接');
+        await load(false);
+      } catch (e) { toast('操作失败：' + e.message, true); }
+    });
+    $('btn-phone-rotate').addEventListener('click', async () => {
+      if (!confirm('重置配对码后，二维码与已绑定的手机都会失效，需要重新扫码。确定继续？')) return;
+      try {
+        const r = await phoneApi('rotate');
+        paintPhoneInfo(r.info, r.qrcode);
+        toast('已重置配对码，请用 App 重新扫码');
+      } catch (e) { toast('操作失败：' + e.message, true); }
+    });
+    $('btn-phone-firewall').addEventListener('click', async () => {
+      try {
+        const r = await phoneApi('firewall');
+        toast(r.message || '已尝试弹出防火墙授权窗口，请在 UAC 弹窗中点击「是」', !r.ok, 9000);
+      } catch (e) { toast('操作失败：' + e.message, true); }
+    });
+
+    // ---------- 凭证同步到手机（一次性导出会话） ----------
+    let credExpireTimer = null;
+    function credStep(which) {
+      $('cred-export-step-btn').style.display = which === 'btn' ? '' : 'none';
+      $('cred-export-step-qr').style.display = which === 'qr' ? '' : 'none';
+    }
+    function credStatus(text, isErr) {
+      const el = $('cred-export-status');
+      el.textContent = text || '';
+      el.className = 'login-status' + (isErr ? ' err' : (text ? ' ok' : ''));
+    }
+    function paintCredQr(qrcodeText) {
+      const box = $('cred-qr');
+      box.innerHTML = '';
+      if (qrcodeText && typeof window.qrcode === 'function') {
+        try {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(qrcodeText, 'Byte');
+          qr.make();
+          box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+          const svg = box.querySelector('svg');
+          if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
+        } catch (e) {
+          box.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请重试</div>';
+        }
+      }
+    }
+    async function startCredExport() {
+      credStatus('');
+      clearInterval(credExpireTimer);
+      try {
+        const r = await phoneApi('cred-export');
+        if (!r.ok) { toast(r.error || '创建导出会话失败', true); return; }
+        credStep('qr');
+        paintCredQr(r.qrcode);
+        $('cred-manual-payload').value = r.qrcode || '';
+        const cnt = r.counts || {};
+        credStatus(`✓ 已生成（账号 ${cnt.accounts || 0} · SCNet ${cnt.scnet || 0} · Mass ${cnt.mass || 0}），等待手机扫码…`);
+        const deadline = Date.now() + (r.expiresInMs || 120000);
+        credExpireTimer = setInterval(() => {
+          const left = Math.ceil((deadline - Date.now()) / 1000);
+          if (left <= 0) {
+            clearInterval(credExpireTimer);
+            credStatus('二维码已过期，请点击「重新生成」', true);
+            $('cred-qr').style.opacity = '.35';
+            return;
+          }
+          $('cred-expire-hint').textContent = `${left} 秒内有效，仅可使用一次`;
+        }, 500);
+        // 轮询会话状态：被领取后提示成功
+        const poll = setInterval(async () => {
+          if ($('modal-cred-export').style.display !== 'flex') { clearInterval(poll); return; }
+          try {
+            const st = await phoneApi('cred-status').catch(() => null);
+            if (st && st.ok && !st.active) {
+              clearInterval(poll);
+              clearInterval(credExpireTimer);
+              credStatus('✓ 凭证包已被手机领取并导入，会话已作废');
+              $('cred-qr').style.opacity = '.35';
+            }
+          } catch {}
+        }, 2000);
+        setTimeout(() => clearInterval(poll), 180000);
+      } catch (e) {
+        toast('创建导出会话失败：' + e.message, true);
+      }
+    }
+    $('btn-open-cred-export').addEventListener('click', () => {
+      $('modal-cred-export').style.display = 'flex';
+      // 桥接未开启时直接引导
+      phoneApi('status').then(r => {
+        if (!r.info?.enabled) {
+          toast('请先在「手机绑定」中开启手机桥接，再同步凭证', true, 6000);
+        }
+      }).catch(() => {});
+      credStep('btn');
+      credStatus('');
+      $('cred-qr').style.opacity = '1';
+    });
+    $('btn-cred-export-start').addEventListener('click', startCredExport);
+    $('btn-cred-regen').addEventListener('click', () => { $('cred-qr').style.opacity = '1'; startCredExport(); });
+    $('btn-cred-revoke').addEventListener('click', async () => {
+      try {
+        await phoneApi('cred-revoke');
+        clearInterval(credExpireTimer);
+        credStep('btn');
+        toast('已作废导出会话，二维码立即失效');
+      } catch (e) { toast('操作失败：' + e.message, true); }
+    });
+    $('btn-cred-copy').addEventListener('click', async () => {
+      const v = $('cred-manual-payload').value;
+      if (!v) { toast('没有可复制的密文', true); return; }
+      try {
+        await navigator.clipboard.writeText(v);
+        toast('已复制，请到手机「粘贴同步密文」导入');
+      } catch (e) {
+        $('cred-manual-payload').select();
+        document.execCommand('copy');
+        toast('已复制');
+      }
     });
 
     const initialLogin = new URLSearchParams(location.search).get('login');

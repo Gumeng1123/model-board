@@ -1,0 +1,727 @@
+/* ModelBoard 独立版 v2 前端：通过 window.NativeBridge 驱动本地引擎 */
+'use strict';
+
+// ---------- 桥封装 ----------
+const Bridge = (() => {
+  const pending = new Map();
+  let seq = 0;
+
+  window.__bridgeReply = (cbId, json) => {
+    const p = pending.get(cbId);
+    if (!p) return;
+    pending.delete(cbId);
+    clearTimeout(p.timer);
+    try {
+      p.resolve(typeof json === 'string' ? JSON.parse(json) : json);
+    } catch (e) {
+      p.reject(e);
+    }
+  };
+
+  function call(method, ...args) {
+    return new Promise((resolve, reject) => {
+      const nb = window.NativeBridge;
+      if (!nb || typeof nb[method] !== 'function') {
+        reject(new Error('原生桥不可用：' + method));
+        return;
+      }
+      const id = 'cb' + (++seq) + '_' + Date.now().toString(36);
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('桥调用超时：' + method));
+      }, 120000);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        nb[method](...args, id);
+      } catch (e) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+  return { call };
+})();
+
+// ---------- 工具 ----------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function fmtNum(n) {
+  if (n == null || !isFinite(n)) return '-';
+  if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+  if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(2) + '万';
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+function fmtTime(ms) {
+  if (!ms) return '-';
+  const d = new Date(ms);
+  const pad = x => String(x).padStart(2, '0');
+  return `${d.getHours()}:${pad(d.getMinutes())}`;
+}
+
+function fmtExpire(ms, unit) {
+  if (!ms) return '无固定到期';
+  const diff = ms - Date.now();
+  if (diff <= 0) return '已过期';
+  const days = Math.ceil(diff / 86400000);
+  if (days <= 1) return '今日到期';
+  if (days <= 30) return `${days} 天后`;
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function toast(msg, isErr) {
+  const box = $('#toasts');
+  const t = document.createElement('div');
+  t.className = 'toast' + (isErr ? ' error' : '');
+  t.textContent = msg;
+  box.appendChild(t);
+  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; }, 2600);
+  setTimeout(() => t.remove(), 3000);
+}
+
+// ---------- 视图切换 ----------
+function switchView(name) {
+  $$('.view').forEach(v => { v.style.display = v.id === name ? '' : 'none'; });
+  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
+  if (name === 'view-accounts') renderAccounts();
+  if (name === 'view-settings') renderSettings();
+  window.scrollTo(0, 0);
+}
+$$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
+
+// ---------- 看板渲染 ----------
+let lastSnap = null;
+
+window.__emitSnapshot = snap => {
+  lastSnap = typeof snap === 'string' ? JSON.parse(snap) : snap;
+  renderBoard();
+};
+
+const BADGE = {
+  done: ['done', '已签到'], pending: ['pending', '待签到'],
+  failed: ['failed', '异常'], auth_failed: ['failed', '登录失效'],
+  unknown: ['unknown', '待核对'], inactive: ['inactive', '未开启'],
+  none: ['unknown', '自动发放'], unbound: ['unknown', '未登录'],
+};
+
+function badgeOf(state, label) {
+  const [cls, def] = BADGE[state] || ['unknown', '未知'];
+  return `<span class="badge ${cls}">${esc(label || def)}</span>`;
+}
+
+function renderBoard() {
+  if (!lastSnap) return;
+  const snap = lastSnap;
+  $('#hd-time').textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+  const st = snap.summary || {};
+  $('#sum-total').textContent = `${st.totalChecked ?? 0} / ${st.totalCheckTargets ?? 0}`;
+  $('#sum-credits').textContent = st.todayCredits ? fmtNum(st.todayCredits) : '0';
+
+  Bridge.call('getNextRun').then(r => {
+    const at = r && r.data && r.data.nextRunAt;
+    const el = $('#sum-next');
+    if (at) {
+      const d = new Date(at);
+      el.textContent = `下次自动签到：${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}（可在设置中调整）`;
+    } else el.textContent = '';
+  }).catch(() => {});
+
+  const groupsEl = $('#groups');
+  groupsEl.innerHTML = '';
+  const groups = snap.groups || [];
+
+  if (!groups.length) {
+    groupsEl.innerHTML = '<div class="empty-accts">尚未绑定任何账号，请先到「账号」页添加</div>';
+    return;
+  }
+
+  for (const g of groups) {
+    const sec = document.createElement('div');
+    sec.className = 'group';
+    const headMeta = groupMeta(g);
+    sec.innerHTML = `
+      <div class="group-head" role="button" aria-expanded="false">
+        <div class="g-icon">${esc(g.icon || '?')}</div>
+        <div class="g-main" style="min-width:0">
+          <div class="g-name">${esc(g.title)}</div>
+          <div class="g-meta">${esc(headMeta)}</div>
+        </div>
+        <div class="g-right">
+          <div class="g-remain">${esc(groupRemain(g))}</div>
+        </div>
+        <svg class="g-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+      </div>
+      <div class="g-body"></div>`;
+    const body = $('.g-body', sec);
+    renderGroupBody(g, body);
+    $('.group-head', sec).addEventListener('click', () => {
+      const open = sec.classList.toggle('open');
+      $('.group-head', sec).setAttribute('aria-expanded', String(open));
+    });
+    groupsEl.appendChild(sec);
+  }
+}
+
+function groupRemain(g) {
+  if (g.key === 'scnet') {
+    const cr = g.scnetState && g.scnetState.credits;
+    const tpSum = (g.scnetState && g.scnetState.tokenPlans || []).reduce((s, p) => s + (p.remainAmount || 0), 0);
+    const v = Math.max(cr ? cr.totalBalance : 0, 0) + tpSum;
+    return v > 0 ? fmtNum(v) : '-';
+  }
+  if (g.key === 'mass') {
+    return g.massState && g.massState.totalRemaining ? fmtNum(g.massState.totalRemaining) : '-';
+  }
+  const sum = (g.accounts || []).reduce((s, a) => s + (a.remainTotal || 0), 0);
+  return sum > 0 ? fmtNum(sum) : '-';
+}
+
+function groupMeta(g) {
+  if (g.key === 'scnet') {
+    const ck = g.checkin || {};
+    return ck.label || '';
+  }
+  if (g.key === 'mass') {
+    if (g.massState && g.massState.expired) return '会话已过期';
+    if (g.massState && g.massState.sessionError) return '查询失败';
+    const plans = (g.massState && g.massState.plans || []).filter(p => p.usable);
+    return plans.length ? `${plans.length} 个生效套餐` : '未绑定或无套餐';
+  }
+  const accs = g.accounts || [];
+  if (!accs.length) return '未绑定账号';
+  const done = accs.filter(a => a.checkin && a.checkin.state === 'done').length;
+  if (g.checkinSupported && accs.length) return `${done}/${accs.length} 已签到`;
+  return `${accs.length} 个账号`;
+}
+
+function renderGroupBody(g, body) {
+  const parts = [];
+  if (g.error) parts.push(`<div class="group-error">${esc(g.error)}</div>`);
+  if (g.checkinHint) parts.push(`<div class="hint-row">${esc(g.checkinHint)}</div>`);
+
+  // SCNet 专属
+  if (g.key === 'scnet' && g.scnetState) {
+    const st = g.scnetState;
+    if (!st.bound) {
+      parts.push('<div class="empty">未登录，请到「账号」页绑定 SCNet</div>');
+    } else if (st.error) {
+      parts.push(`<div class="group-error">${esc(st.error)}</div>`);
+    } else {
+      // 活动
+      const acts = st.activities || [];
+      if (acts.length) {
+        parts.push('<div style="margin:6px 0 2px" class="muted">每日免费活动</div>');
+        for (const a of acts) {
+          const cls = a.claimed === true ? 'done' : (a.claimed === false ? 'pending' : 'unknown');
+          const txt = a.claimed === true ? '已领取' : (a.claimed === false ? '待领取' : '待确认');
+          parts.push(`<div class="batch-row"><span class="batch-label">${esc(a.title || a.name)}</span><span class="badge ${cls}" style="margin-right:0">${txt}</span></div>`);
+        }
+      } else if (st.activitiesError) {
+        parts.push(`<div class="group-error">${esc(st.activitiesError)}</div>`);
+      }
+      // Token Plans
+      const tps = st.tokenPlans || [];
+      if (tps.length) {
+        parts.push('<div style="margin:10px 0 2px" class="muted">Token Plan 套餐</div>');
+        for (const p of tps) {
+          parts.push(`<div class="batch-row"><span class="batch-label">${esc(p.name)}</span><span class="batch-amt">${fmtNum(p.remainAmount)}</span><span class="batch-exp ${p.expireMs && p.expireMs - Date.now() < 3 * 86400000 ? 'soon' : ''}">${esc(fmtExpire(p.expireMs))}</span></div>`);
+        }
+      }
+      // 量包
+      const cr = st.credits;
+      if (cr && cr.packs && cr.packs.length) {
+        parts.push('<div style="margin:10px 0 2px" class="muted">免费量包</div>');
+        for (const p of cr.packs) {
+          if (p.balance <= 0) continue;
+          parts.push(`<div class="batch-row"><span class="batch-label">${esc(p.model)}</span><span class="batch-amt">${fmtNum(p.balance)}</span><span class="batch-exp ${p.expireMs && p.expireMs - Date.now() < 3 * 86400000 ? 'soon' : ''}">${esc(fmtExpire(p.expireMs))}</span></div>`);
+        }
+        parts.push(`<div class="hint-row">合计可用 Tokens：${fmtNum(cr.totalBalance)}</div>`);
+      }
+      // 签到按钮
+      if (g.checkinSupported) {
+        parts.push(`<div class="checkin-row"><button class="btn" data-checkin="scnet">${badgeOf(g.checkin.state, g.checkin.label).includes('done') ? '重新核对' : '立即领取'}</button></div>`);
+      }
+    }
+  }
+
+  // Mass 专属
+  if (g.key === 'mass') {
+    const ms = g.massState || {};
+    if (!ms.bound && !(ms.plans || []).length) {
+      parts.push('<div class="empty">未绑定，请到「账号」页粘贴控制台 Cookie</div>');
+    } else {
+      if (ms.sessionError) parts.push(`<div class="group-error">${esc(ms.sessionError)}</div>`);
+      for (const p of ms.plans || []) {
+        if (!p.usable) continue;
+        parts.push(`<div class="batch-row"><span class="batch-label">${esc(p.name)}</span><span class="batch-amt">${fmtNum(p.remainAmount)}</span><span class="batch-exp ${p.expireMs && p.expireMs - Date.now() < 3 * 86400000 ? 'soon' : ''}">${esc(fmtExpire(p.expireMs))}</span></div>`);
+      }
+      if (ms.totalRemaining) parts.push(`<div class="hint-row">可用合计：${fmtNum(ms.totalRemaining)} Credits</div>`);
+    }
+  }
+
+  // 订阅类账号
+  for (const a of g.accounts || []) {
+    parts.push('<div class="acc-row">');
+    parts.push(`<div style="min-width:0"><div class="acc-user">${esc(a.user || '账号')}</div>`);
+    if (a.plan) parts.push(`<div class="acc-sub">${esc(a.plan)}</div>`);
+    parts.push('</div>');
+    if (g.checkinSupported) parts.push(badgeOf(a.checkin && a.checkin.state, a.checkin && a.checkin.label));
+    parts.push(`<div class="acc-remain">${fmtNum(a.remainTotal)}</div>`);
+    parts.push('</div>');
+    if (a.checkin && a.checkin.text && a.checkin.state !== 'done') {
+      parts.push(`<div class="state-note">${esc(a.checkin.text)}</div>`);
+    }
+    if (a.quotaError) parts.push(`<div class="group-error">${esc(a.quotaError)}</div>`);
+    for (const it of a.items || []) {
+      parts.push(`<div class="batch-row"><span class="batch-label">${esc(it.label)}${it.account ? ' · ' + esc(it.account) : ''}</span><span class="batch-amt">${fmtNum(it.remain)}</span><span class="batch-exp ${it.expireMs && it.expireMs - Date.now() < 3 * 86400000 ? 'soon' : ''}">${esc(fmtExpire(it.expireMs))}</span></div>`);
+    }
+  }
+
+  // 签到按钮（订阅类）
+  if (g.checkinSupported && (g.key === 'workbuddy' || g.key === 'workbuddy-ai')) {
+    parts.push(`<div class="checkin-row"><button class="btn" data-checkin="${esc(g.key)}">签到 / 核对</button></div>`);
+  }
+
+  body.innerHTML = parts.join('');
+  $$('[data-checkin]', body).forEach(btn => {
+    btn.addEventListener('click', async () => {
+      btn.classList.add('is-loading');
+      btn.textContent = '执行中…';
+      try {
+        const r = await Bridge.call('runCheckin', btn.dataset.checkin);
+        const results = (r && r.results) || [];
+        const okCnt = results.filter(x => x.ok).length;
+        if (results.length) {
+          const first = results[0];
+          toast(first.message || (okCnt ? '签到完成' : '已执行，详情见卡片'), !first.ok && first.outcome !== 'inactive');
+        }
+        await doRefresh(true);
+      } catch (e) {
+        toast(String(e.message || e), true);
+        btn.classList.remove('is-loading');
+        btn.textContent = '签到 / 核对';
+      }
+    });
+  });
+}
+
+// ---------- 刷新 ----------
+let refreshing = false;
+async function doRefresh(force) {
+  if (refreshing) return;
+  refreshing = true;
+  const btn = $('#btn-refresh');
+  btn.classList.add('loading');
+  try {
+    const r = await Bridge.call('refresh', force ? '1' : '0');
+    if (r && r.snapshot) {
+      lastSnap = r.snapshot;
+      renderBoard();
+    }
+  } catch (e) {
+    toast('刷新失败：' + String(e.message || e), true);
+  } finally {
+    refreshing = false;
+    btn.classList.remove('loading');
+  }
+}
+$('#btn-refresh').addEventListener('click', () => doRefresh(true));
+
+// ---------- 账号页 ----------
+let curPlat = 'workbuddy';
+
+const PLAT_FIELDS = {
+  'workbuddy': { label: 'Access Token', uid: true, refresh: true, ph: '粘贴 WorkBuddy Access Token（JWT）' },
+  'workbuddy-ai': { label: 'Access Token', uid: true, refresh: true, ph: '粘贴 WorkBuddy AI Access Token' },
+  'qwenwork': { label: 'QwenWork Token', uid: false, refresh: false, ph: '粘贴 QwenWork Token（或使用上方官方授权）' },
+  'doubao-work': { label: '豆包 Cookie', uid: false, refresh: false, ph: '粘贴包含 sessionid 的完整 Cookie' },
+  'scnet': { label: 'SCNet Cookie / Token', uid: false, refresh: false, ph: '粘贴 Cookie（Token=xxx; jsessionid=xxx）或单 Token 值' },
+  'mass': { label: '蚂蚁控制台 Cookie', uid: false, refresh: false, ph: '粘贴 maas.antdigital.com 的完整 Cookie' },
+};
+
+const PLAT_META = {
+  'workbuddy': ['WB', 'WorkBuddy（国内版）'],
+  'workbuddy-ai': ['WAI', 'WorkBuddy AI（国际版）'],
+  'qwenwork': ['QW', 'QwenWork（千问办公）'],
+  'doubao-work': ['豆', '豆包工作'],
+  'scnet': ['超', '国家超算 SCNet'],
+  'mass': ['蚂', '蚂蚁 Mass'],
+};
+
+function updatePlatUI() {
+  const f = PLAT_FIELDS[curPlat];
+  $('#lbl-input').textContent = f.label;
+  $('#inp-token').placeholder = f.ph;
+  $('#lbl-uid').style.display = f.uid ? '' : 'none';
+  $('#inp-uid').style.display = f.uid ? '' : 'none';
+  $('#row-refresh').style.display = f.refresh ? '' : 'none';
+  $('#login-qw').style.display = curPlat === 'qwenwork' ? '' : 'none';
+  // 手动输入对 qwenwork 也可用（粘贴 token）
+}
+
+$$('#plat-pick .plat-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    $$('#plat-pick .plat-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    curPlat = chip.dataset.plat;
+    updatePlatUI();
+  });
+});
+
+async function renderAccounts() {
+  try {
+    const r = await Bridge.call('listAccounts', 'all');
+    const box = $('#accounts-list');
+    box.innerHTML = '';
+    const byPlat = {};
+    for (const a of r.accounts || []) {
+      (byPlat[a.platform] = byPlat[a.platform] || []).push(a);
+    }
+    let n = 0;
+    for (const [plat, accs] of Object.entries(byPlat)) {
+      const meta = PLAT_META[plat] || [plat.toUpperCase(), plat];
+      for (const a of accs) {
+        n++;
+        const card = document.createElement('div');
+        card.className = 'card acc-card';
+        let tail = '';
+        const av = a.authView || {};
+        if (av.accessTail) tail = `Token ···${esc(av.accessTail)}`;
+        else if (av.tokenTail) tail = `Token ···${esc(av.tokenTail)}`;
+        else if (av.cookieTail) tail = `Cookie ···${esc(av.cookieTail)}`;
+        card.innerHTML = `
+          <div class="acc-head">
+            <div class="acc-icon">${esc(meta[0])}</div>
+            <div style="min-width:0">
+              <div class="acc-name">${esc(a.label || meta[1])}</div>
+              <div class="acc-tail">${esc(meta[1])}${tail ? ' · ' + tail : ''}</div>
+            </div>
+            <button class="acc-del" data-plat="${esc(plat)}" data-id="${esc(a.id)}">删除</button>
+          </div>`;
+        box.appendChild(card);
+      }
+    }
+    // SCNet / Mass 单会话
+    if (r.scnet && r.scnet.token) {
+      n++;
+      const card = document.createElement('div');
+      card.className = 'card acc-card';
+      card.innerHTML = `
+        <div class="acc-head">
+          <div class="acc-icon">超</div>
+          <div style="min-width:0">
+            <div class="acc-name">${esc(r.scnet.userName || 'SCNet 会话')}</div>
+            <div class="acc-tail">国家超算 SCNet${r.scnet.mobile ? ' · ' + esc(r.scnet.mobile) : ''}</div>
+          </div>
+          <button class="acc-del" data-plat="scnet" data-id="scnet">删除</button>
+        </div>`;
+      box.appendChild(card);
+    }
+    if (r.mass && r.mass.bound) {
+      n++;
+      const card = document.createElement('div');
+      card.className = 'card acc-card';
+      card.innerHTML = `
+        <div class="acc-head">
+          <div class="acc-icon">蚂</div>
+          <div style="min-width:0">
+            <div class="acc-name">蚂蚁 Mass 会话</div>
+            <div class="acc-tail">maas.antdigital.com${r.mass.cookieTail ? ' · ···' + esc(r.mass.cookieTail) : ''}</div>
+          </div>
+          <button class="acc-del" data-plat="mass" data-id="mass">删除</button>
+        </div>`;
+      box.appendChild(card);
+    }
+    if (!n) {
+      box.innerHTML = '<div class="empty-accts">尚未添加任何账号。<br>在下方选择平台并粘贴对应凭证完成绑定。</div>';
+    }
+    $$('.acc-del', box).forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('确定删除该账号凭证？')) return;
+        await Bridge.call('removeAccount', btn.dataset.plat, btn.dataset.id);
+        toast('已删除');
+        renderAccounts();
+        doRefresh(true);
+      });
+    });
+  } catch (e) {
+    toast('读取账号失败：' + String(e.message || e), true);
+  }
+}
+
+$('#btn-login').addEventListener('click', async () => {
+  const btn = $('#btn-login');
+  const val = $('#inp-token').value.trim();
+  const uid = $('#inp-uid').value.trim();
+  const refresh = $('#inp-refresh').value.trim();
+  if (!val) { toast('请先粘贴凭证', true); return; }
+  btn.disabled = true;
+  btn.textContent = '验证中…';
+  try {
+    const payload = { };
+    if (curPlat === 'workbuddy' || curPlat === 'workbuddy-ai') {
+      payload.access = val;
+      if (uid) payload.uid = uid;
+      if (refresh) payload.refresh = refresh;
+    } else if (curPlat === 'qwenwork') {
+      payload.deviceToken = val;
+    } else if (curPlat === 'doubao-work') {
+      payload.cookie = val;
+    } else {
+      payload.cookie = val;
+    }
+    const r = await Bridge.call('login', curPlat, JSON.stringify(payload));
+    if (r && r.ok) {
+      toast('绑定成功：' + (r.accountLabel || r.data && r.data.accountLabel || '账号'));
+      $('#inp-token').value = '';
+      $('#inp-uid').value = '';
+      $('#inp-refresh').value = '';
+      renderAccounts();
+      doRefresh(true);
+    } else {
+      toast(String((r && r.error) || '绑定失败'), true);
+    }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '验证并绑定';
+  }
+});
+
+// QwenWork 设备码授权
+let qwNonce = '';
+$('#btn-qw-start').addEventListener('click', async () => {
+  try {
+    const r = await Bridge.call('getLoginUrl', 'qwenwork');
+    const d = r && r.data;
+    if (d && d.url) {
+      qwNonce = d.nonce;
+      $('#qw-state').textContent = '已打开授权页，完成后回到这里点击「检查授权结果」';
+      // 在 WebView 内直接跳转（完成后手动返回）
+      location.href = d.url;
+    } else {
+      toast(String((r && r.error) || '无法发起授权'), true);
+    }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+});
+
+$('#btn-qw-poll').addEventListener('click', async () => {
+  if (!qwNonce) { toast('请先点击「打开官方授权页」', true); return; }
+  const btn = $('#btn-qw-poll');
+  btn.disabled = true;
+  btn.textContent = '检查中…';
+  try {
+    const r = await Bridge.call('pollQwenLogin', qwNonce);
+    if (r && r.ok && !r.pending) {
+      toast('绑定成功：' + (r.accountLabel || r.data && r.data.accountLabel || '账号'));
+      qwNonce = '';
+      $('#qw-state').textContent = '授权完成';
+      renderAccounts();
+      doRefresh(true);
+    } else if (r && r.pending) {
+      toast('尚未完成授权，请在授权页确认后重试');
+    } else {
+      toast(String((r && r.error) || '授权检查失败'), true);
+    }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '检查授权结果';
+  }
+});
+
+// ---------- 凭证扫码导入（电脑端「同步到手机」） ----------
+let scanStream = null, scanRAF = 0, scanCancel = false;
+
+function credState(msg, isErr) {
+  const el = $('#cred-import-state');
+  if (el) { el.textContent = msg || ''; el.style.color = isErr ? 'var(--err, #f87171)' : 'var(--ok, #34d399)'; }
+}
+
+async function doCredImport(qrText) {
+  credState('正在连接电脑并导入凭证…');
+  try {
+    const r = await Bridge.call('importCredQr', qrText);
+    if (r && r.ok) {
+      credState('✓ 已导入：' + (r.data || r.summary || '完成'));
+      toast('凭证同步成功：' + (r.data || ''), false);
+      renderAccounts();
+      doRefresh(true);
+    } else {
+      credState(String((r && r.error) || '导入失败'), true);
+      toast(String((r && r.error) || '导入失败'), true);
+    }
+  } catch (e) {
+    credState('导入失败：' + String(e.message || e), true);
+    toast('导入失败：' + String(e.message || e), true);
+  }
+}
+
+async function ensureCamera() {
+  try {
+    const s = await Bridge.call('cameraStatus');
+    if (s && s.data && s.data.granted) return true;
+    await Bridge.call('requestCamera');
+    // 用户作答后短暂等待再查询
+    for (let i = 0; i < 10; i++) {
+      await new Promise(res => setTimeout(res, 300));
+      const s2 = await Bridge.call('cameraStatus');
+      if (s2 && s2.data && s2.data.granted) return true;
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+function stopScan() {
+  scanCancel = true;
+  cancelAnimationFrame(scanRAF);
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  const v = $('#scan-video');
+  if (v) v.srcObject = null;
+  $('#scan-box').style.display = 'none';
+}
+
+async function startScan() {
+  $('#scan-box').style.display = 'flex';
+  $('#scan-hint').textContent = '正在启动摄像头…';
+  const granted = await ensureCamera();
+  if (!granted) {
+    stopScan();
+    credState('摄像头权限被拒绝：请在系统设置中允许本 App 使用相机后重试', true);
+    return;
+  }
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    const video = $('#scan-video');
+    video.srcObject = scanStream;
+    await video.play();
+    $('#scan-hint').textContent = '对准电脑端「同步到手机」二维码';
+    scanCancel = false;
+    tickScan();
+  } catch (e) {
+    stopScan();
+    credState('摄像头不可用：' + (e.name === 'NotAllowedError' ? '请在系统设置中允许本 App 使用相机' : (e.message || e.name)), true);
+  }
+}
+
+function tickScan() {
+  const video = $('#scan-video');
+  const canvas = document.createElement('canvas');
+  let frames = 0;
+  const loop = () => {
+    if (scanCancel) return;
+    if (video.readyState >= video.HAVE_ENOUGH_DATA && frames++ % 2 === 0) {
+      const w = 480;
+      const h = Math.round(video.videoHeight / video.videoWidth * w) || 360;
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, w, h);
+      try {
+        const img = ctx.getImageData(0, 0, w, h);
+        const code = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+        if (code && code.data && code.data.startsWith('MODELBOARD-EXPORT|')) {
+          stopScan();
+          doCredImport(code.data);
+          return;
+        }
+      } catch {}
+    }
+    scanRAF = requestAnimationFrame(loop);
+  };
+  scanRAF = requestAnimationFrame(loop);
+}
+
+$('#btn-cred-scan').addEventListener('click', startScan);
+$('#btn-scan-cancel').addEventListener('click', stopScan);
+$('#btn-cred-paste').addEventListener('click', async () => {
+  const v = $('#inp-cred-paste').value.trim();
+  if (!v) { toast('请先粘贴同步密文', true); return; }
+  if (!v.startsWith('MODELBOARD-EXPORT|')) {
+    toast('密文格式不对：应为 MODELBOARD-EXPORT|1|… 开头', true);
+    return;
+  }
+  await doCredImport(v);
+});
+
+// ---------- 设置页 ----------
+async function renderSettings() {
+  try {
+    const r = await Bridge.call('getSettings');
+    if (r && r.data && r.data.time) $('#set-time').value = r.data.time;
+    const n = await Bridge.call('getNextRun');
+    if (n && n.data && n.data.nextRunAt) {
+      const d = new Date(n.data.nextRunAt);
+      $('#set-next').textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+  } catch (e) { /* 静默 */ }
+}
+
+$('#set-time').addEventListener('change', async () => {
+  const v = $('#set-time').value;
+  if (!v) return;
+  try {
+    await Bridge.call('setCheckinTime', v);
+    toast('签到时间已更新');
+    renderSettings();
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+});
+
+$('#btn-run-now').addEventListener('click', async () => {
+  const btn = $('#btn-run-now');
+  btn.disabled = true;
+  btn.textContent = '执行中…';
+  try {
+    const r = await Bridge.call('runCheckin', 'all');
+    const results = (r && r.results) || [];
+    if (results.length) {
+      const fails = results.filter(x => !x.ok && x.outcome !== 'inactive');
+      toast(fails.length ? `完成，${fails.length} 项失败` : '全部签到流程已执行');
+    } else {
+      toast('没有待执行的渠道（请先绑定账号）');
+    }
+    switchView('view-board');
+    doRefresh(true);
+  } catch (e) {
+    toast(String(e.message || e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '立即执行';
+  }
+});
+
+// ---------- 启动 ----------
+(async function init() {
+  updatePlatUI();
+  try {
+    const r = await Bridge.call('getSnapshot');
+    if (r && r.summary) {
+      lastSnap = r;
+      renderBoard();
+    }
+  } catch (e) { /* 引擎尚未就绪，等推送 */ }
+  // 页面可见时轻刷新
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !lastSnap) doRefresh(false);
+  });
+})();

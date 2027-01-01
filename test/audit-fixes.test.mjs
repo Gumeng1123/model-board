@@ -881,3 +881,66 @@ test('H-02 SCNet: redeem-status 5xx/超时/缺项/未知状态码时 allClaimed=
     globalThis.fetch = origFetch;
   }
 });
+
+// ---------------------------------------------------------------------------
+// 11. WorkBuddy 过期积分必须注明归属账号（单账号与多账号、趋势明细栏）
+// ---------------------------------------------------------------------------
+
+test('WorkBuddy 过期积分标注归属账号：单账号也写 account，趋势明细按账号拆分', async (t) => {
+  const dir = makeTmp(t);
+  const fakeStore = makeFakeAuthStore({
+    'workbuddy-ai': [{ id: 'u1', label: 'me***@gmail.com', auth: {} }],
+  });
+  const engine = makeEngine(t, dir, { authStore: fakeStore });
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const expireMs = dayStart.getTime() + 5 * 86400_000 + 3600_000;
+  engine.oauthCache.set('workbuddy-ai:u1', {
+    at: Date.now(),
+    data: {
+      items: [{ label: 'Bonus Pack', remain: 116, expireMs, unit: 'credits' }],
+      remainTotal: 116,
+      checkin: { supported: true, state: 'unknown', label: '待核对' },
+    },
+  });
+  const single = await buildOauthGroupFromLogin(engine, 'workbuddy-ai', 'workbuddy-ai', 'WorkBuddy AI（国际版）', 'WAI', {}, { force: false });
+  const accs = single.expiry.flatMap(e => (e.allBatches || []).flatMap(b => b.items.map(i => i.account)));
+  assert.deepEqual(accs, ['me***@gmail.com'], '单账号 WorkBuddy 积分批次也必须带账号名');
+
+  const src = fs.readFileSync(path.join(PROJECT_ROOT, 'page', 'render.js'), 'utf8');
+  const patched = src.replace(
+    'window.BoardRender = {',
+    'window.__internals = { buildOverviewBlocks, getTrendDayDetails: () => trendDayDetails }; window.BoardRender = {',
+  );
+  assert.notEqual(patched, src);
+  const FixedDate = class extends Date {
+    constructor(...args) { if (!args.length) super(dayStart.getTime() + 3600_000); else super(...args); }
+    static now() { return dayStart.getTime() + 3600_000; }
+  };
+  const sandbox = { window: {}, document: { addEventListener() {}, querySelectorAll: () => [] }, setInterval, setTimeout, console, Date: FixedDate };
+  vm.createContext(sandbox);
+  vm.runInContext(patched, sandbox);
+  const { buildOverviewBlocks, getTrendDayDetails } = sandbox.window.__internals;
+  buildOverviewBlocks({
+    summary: { totalCheckTargets: 1, totalChecked: 0 },
+    groups: [
+      { ...single, accounts: single.accounts.map(a => ({ ...a, user: 'me***@gmail.com' })) },
+      {
+        key: 'workbuddy', title: 'WorkBuddy（国内版）',
+        accounts: [{ id: 'a1', user: '故梦' }, { id: 'a2', user: '0x463' }],
+        expiry: [{
+          unit: 'credits', empty: false, totalRemain: 20,
+          allBatches: [{ expireMs, amount: 20, unit: 'credits', items: [
+            { label: '赠送包', account: '故梦', amount: 8 },
+            { label: '赠送包', account: '0x463', amount: 12 },
+          ] }],
+        }],
+      },
+    ],
+  });
+  const details = getTrendDayDetails().filter(x => x.hasVal);
+  assert.equal(details.length, 1);
+  const html = details[0].html;
+  assert.ok(html.includes('WB AI') && html.includes('me***@gmail.com'), 'WB AI 趋势明细需注明单账号');
+  assert.ok(html.includes('WB 国内') && html.includes('故梦') && html.includes('0x463'), 'WB 国内多账号到期需分别标注账号');
+  assert.ok(html.includes('class="trend-pill-acc"'));
+});

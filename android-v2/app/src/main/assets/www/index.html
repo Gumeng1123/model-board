@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1020">
+  <title>积分看板 · 独立版</title>
+  <link rel="stylesheet" href="app.css">
+  <style>
+    /* v2 独立版扩展：底部导航 / 账号页 / 设置页 */
+    .tabbar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      display: flex; background: color-mix(in srgb, var(--card) 92%, transparent);
+      backdrop-filter: blur(12px); border-top: 1px solid var(--border);
+      padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+    }
+    .tab {
+      flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+      padding: 7px 0 5px; border-radius: 12px; color: var(--muted); font-size: 11px;
+      background: none; border: none; cursor: pointer;
+    }
+    .tab.active { color: var(--acc-2); }
+    .tab.active svg { filter: drop-shadow(0 2px 8px rgba(56,189,248,.4)); }
+    #app { padding-bottom: 76px; }
+
+    .form-card { margin: 16px; padding: 16px; }
+    .form-card label { display: block; font-size: 12.5px; color: var(--muted); margin: 12px 0 6px; }
+    .form-card input, .form-card textarea {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; font-size: 14px;
+      font-family: inherit;
+    }
+    .form-card textarea { min-height: 88px; resize: vertical; }
+    .form-card input:focus, .form-card textarea:focus { outline: none; border-color: var(--acc); }
+    .form-title { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+    .form-sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+
+    .plat-pick { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+    .plat-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+      border-radius: 999px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+    }
+    .plat-chip.active { border-color: var(--acc); background: rgba(99,102,241,.16); color: var(--acc-2); }
+
+    .acc-card { margin: 12px 16px 0; padding: 14px 16px; }
+    .acc-head { display: flex; align-items: center; gap: 10px; }
+    .acc-icon {
+      width: 36px; height: 36px; border-radius: 10px; flex: none;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 700; color: #fff;
+      background: linear-gradient(135deg, #6366f1, #38bdf8);
+    }
+    .acc-name { font-weight: 650; font-size: 14px; }
+    .acc-tail { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+    .acc-del { margin-left: auto; color: var(--err); background: none; border: none; font-size: 12.5px; padding: 6px; cursor: pointer; }
+
+    .set-card { margin: 14px 16px 0; }
+    .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .set-row:last-child { border-bottom: none; }
+    .set-label { font-size: 14px; }
+    .set-sub { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+    .set-row input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px 10px; font-size: 14px; width: 110px; text-align: center;
+    }
+
+    .state-note { padding: 8px 6px 2px; font-size: 12px; color: var(--muted); }
+    .empty-accts { text-align: center; color: var(--muted); font-size: 13px; padding: 40px 24px; }
+
+    /* 扫码导入（凭证同步） */
+    #scan-box { position: fixed; inset: 0; z-index: 60; display: none; flex-direction: column; background: #000; }
+    .scan-mask { position: relative; flex: 1; overflow: hidden; }
+    #scan-video { width: 100%; height: 100%; object-fit: cover; }
+    .scan-frame {
+      position: absolute; left: 50%; top: 42%; transform: translate(-50%,-50%);
+      width: 232px; height: 232px; border-radius: 18px;
+      box-shadow: 0 0 0 200vmax rgba(0,0,0,.55);
+      border: 2px solid rgba(255,255,255,.65);
+    }
+    .scan-frame::before, .scan-frame::after {
+      content: ""; position: absolute; width: 26px; height: 26px;
+      border: 3.5px solid #6366f1; border-radius: 6px;
+    }
+    .scan-frame::before { left: -3px; top: -3px; border-right: none; border-bottom: none; }
+    .scan-frame::after { right: -3px; bottom: -3px; border-left: none; border-top: none; }
+    .scan-hint { position: absolute; left: 0; right: 0; top: calc(42% + 130px); text-align: center; color: #ddd; font-size: 13px; text-shadow: 0 1px 4px #000; }
+    .scan-actions { padding: 18px 24px calc(18px + env(safe-area-inset-bottom)); background: #000; }
+    .scan-actions .btn { width: 100%; background: #1a1a1a; border-color: #333; color: #eee; }
+    .cred-manual textarea { font-size: 11px; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div id="app">
+
+    <!-- ========== 看板页 ========== -->
+    <section id="view-board" class="view">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="tb-title">ModelBoard 独立版</div>
+          <div class="tb-sub">更新于 <span id="hd-time">-</span></div>
+        </div>
+        <div class="tb-actions">
+          <button id="btn-refresh" class="icon-btn" title="刷新" aria-label="刷新">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="conn-banner" class="conn ok" role="status">
+        <span class="conn-dot" aria-hidden="true"></span>
+        <span id="conn-text">本地引擎运行中 · 数据直连官方接口</span>
+      </div>
+
+      <div id="job-banner" class="job-banner" style="display:none" role="status"></div>
+
+      <div class="sum-grid">
+        <div class="sum-card">
+          <div class="sum-num" id="sum-total">-</div>
+          <div class="sum-label">今日已签到 / 目标</div>
+        </div>
+        <div class="sum-card">
+          <div class="sum-num" id="sum-credits">-</div>
+          <div class="sum-label">今日签到积分</div>
+        </div>
+      </div>
+      <div class="next-run" id="sum-next"></div>
+
+      <div id="groups"></div>
+
+      <footer class="foot">ModelBoard 独立版 v2 · 数据直连各官方接口，凭证加密存储于本机</footer>
+    </section>
+
+    <!-- ========== 账号页 ========== -->
+    <section id="view-accounts" class="view" style="display:none">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="tb-title">账号管理</div>
+          <div class="tb-sub">官方登录凭证 · 本机加密存储</div>
+        </div>
+      </header>
+
+      <div id="accounts-list"></div>
+
+      <div class="card form-card">
+        <div class="form-title">从电脑一键同步</div>
+        <div class="form-sub">电脑端打开「完整面板 → 同步到手机」生成二维码，扫码即导入全部凭证（加密传输，二维码 2 分钟一次性有效）</div>
+        <button id="btn-cred-scan" class="btn primary big">扫码导入电脑凭证</button>
+        <details class="cred-manual" style="margin-top:10px">
+          <summary style="color:var(--muted);font-size:12px;cursor:pointer">无法扫码？粘贴同步密文</summary>
+          <textarea id="inp-cred-paste" placeholder="粘贴电脑端「同步到手机」弹窗中复制的密文（可选的备用方式）" style="margin-top:8px"></textarea>
+          <button id="btn-cred-paste" class="btn ghost big" style="margin-top:8px">导入密文</button>
+        </details>
+        <div class="state-note" id="cred-import-state"></div>
+      </div>
+
+      <div class="card form-card">
+        <div class="form-title">添加账号</div>
+        <div class="form-sub">全部通过官方接口验证后才保存；失败不会写入任何凭证</div>
+        <div class="plat-pick" id="plat-pick">
+          <button class="plat-chip active" data-plat="workbuddy">WB 国内</button>
+          <button class="plat-chip" data-plat="workbuddy-ai">WB 国际</button>
+          <button class="plat-chip" data-plat="qwenwork">QwenWork</button>
+          <button class="plat-chip" data-plat="doubao-work">豆包工作</button>
+          <button class="plat-chip" data-plat="scnet">SCNet</button>
+          <button class="plat-chip" data-plat="mass">蚂蚁 Mass</button>
+        </div>
+
+        <div id="login-qw" style="display:none">
+          <button id="btn-qw-start" class="btn primary big">打开 QwenWork 官方授权页</button>
+          <div class="state-note" id="qw-state">在授权页完成登录后回到这里，点击「检查授权结果」</div>
+          <button id="btn-qw-poll" class="btn ghost big" style="margin-top:8px">检查授权结果</button>
+        </div>
+
+        <div id="login-manual">
+          <label id="lbl-input" for="inp-token">Access Token</label>
+          <textarea id="inp-token" placeholder="粘贴凭证"></textarea>
+          <label id="lbl-uid" for="inp-uid">账号 UID（Token 无法自动识别时必填）</label>
+          <input id="inp-uid" type="text" autocomplete="off" placeholder="UID">
+          <div id="row-refresh" style="display:none">
+            <label for="inp-refresh">Refresh Token（选填，用于自动续期）</label>
+            <input id="inp-refresh" type="text" autocomplete="off" placeholder="Refresh Token">
+          </div>
+          <button id="btn-login" class="btn primary big" style="margin-top:14px">验证并绑定</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 设置页 ========== -->
+    <section id="view-settings" class="view" style="display:none">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="tb-title">设置</div>
+          <div class="tb-sub">调度与提醒</div>
+        </div>
+      </header>
+
+      <div class="card set-card">
+        <div class="set-row">
+          <div>
+            <div class="set-label">每日签到时间</div>
+            <div class="set-sub">每天在此时间自动签到（±8 分钟随机抖动）；失败 30 分钟后重试，最多 10 次</div>
+          </div>
+          <input id="set-time" type="time" value="09:20">
+        </div>
+        <div class="set-row">
+          <div>
+            <div class="set-label">下次自动签到</div>
+            <div class="set-sub" id="set-next">-</div>
+          </div>
+          <button id="btn-run-now" class="btn ghost" style="padding:9px 14px;font-size:13px">立即执行</button>
+        </div>
+      </div>
+
+      <div class="card set-card">
+        <div class="card-head"><span class="card-title">说明</span></div>
+        <div class="state-note" style="padding:4px 0">
+          · 数据全部直连各渠道官方接口，不经任何中间服务器<br>
+          · 凭证使用手机安全芯片加密（AndroidKeyStore），卸载即失效<br>
+          · 豆包签到仅在客户端内完成，本 App 到点发通知提醒<br>
+          · 网络重连后打开 App 会自动刷新最新数据
+        </div>
+      </div>
+    </section>
+
+    <!-- 底部导航 -->
+    <nav class="tabbar">
+      <button class="tab active" data-view="view-board" aria-label="看板">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        看板
+      </button>
+      <button class="tab" data-view="view-accounts" aria-label="账号">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a7 7 0 0 1 14 0v1M17 3.5a4 4 0 0 1 0 7.7M22 21v-1a6.5 6.5 0 0 0-4-6"/></svg>
+        账号
+      </button>
+      <button class="tab" data-view="view-settings" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+        设置
+      </button>
+    </nav>
+
+    <div id="toasts" aria-live="polite"></div>
+
+    <!-- 扫码层（凭证导入） -->
+    <div id="scan-box">
+      <div class="scan-mask">
+        <video id="scan-video" playsinline muted></video>
+        <div class="scan-frame"></div>
+        <div class="scan-hint" id="scan-hint">正在启动摄像头…</div>
+      </div>
+      <div class="scan-actions">
+        <button id="btn-scan-cancel" class="btn ghost">取消扫码</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/jsQR.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

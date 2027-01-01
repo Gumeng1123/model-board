@@ -322,7 +322,8 @@ test('前端 renderDashboard 在含非空到期批次的快照上完整渲染不
   const app = new FakeEl('main');
   sandbox.BoardRender.renderDashboard(snap, app);
   const ov = app.querySelector('#mb-overview');
-  assert.equal(ov.children.length, 4);
+  assert.equal(ov.children.length, 5);
+  assert.ok(ov.querySelector('[data-bento="ov-b5"]'), '应包含积分/Tokens 消耗统计模块');
   assert.equal(app.querySelector('#mb-platforms').children.length, 2);
   assert.match(ov.querySelector('[data-bento="ov-b2"]').innerHTML, /due-list/);
   assert.match(ov.querySelector('[data-bento="ov-b1"]').innerHTML, /（部分自动已关）/, 'autoMagpie=false 时应显示部分自动已关');

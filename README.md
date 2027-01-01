@@ -52,6 +52,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - **SCNet 状态三态**：未绑定（`bound:false`）、会话异常/过期（`bound:true` 且带 `error`，卡片显示错误横幅，不展示过期缓存为实时额度）、正常。`tokenPlans` 仅保留 `enable` 且未过期套餐；免费量包 `totalBalance` 为启用且未过期量包余额之和（上游汇总另存 `reportedTotalBalance`）。
 - **Mass 查询失败**：保留上次成功套餐与余额，前端显示「查询失败 / 会话已过期」徽章与最后成功更新时间，不把缓存伪装成实时数据；已取消或已过期套餐不计入可用余额。套餐接口 `status === 'ACTIVE'` 与可抵扣余额分开判断。
 - **WorkBuddy 续期**：仅明确 401/403 触发刷新；按账号串行锁合并并发刷新并复用已轮换的新凭证，拿到新 token 立即落盘再重试一次。签到状态接口必须明确返回布尔值 `today_checked_in` / `todayCheckedIn`（或 0/1），空对象或接口异常一律视为查询失败，绝不盲目发起签到 POST。
+- **积分 / Tokens 消耗统计（`src/usage.mjs`）**：上游无逐小时消费账单接口，采用本地余额差分采样（每次快照生成时记录，最小间隔 15 秒），持久化在 `dataDir/usage.json`（小时桶保留 14 天）。同批次余额减少计为消耗，新出现/增加的批次视为发放不抵减，到期时间已过才消失的批次计入「过期清零」而不算消耗。某账号查询失败（`quotaError`）或 SCNet/Mass 缓存陈旧时跳过该账号采样且不推进基线，恢复后按真实差额结算，避免把掉线当消耗。跨整点/午夜区间按时间比例拆分到各小时桶；「近 N 个完整日均值」仅统计自追踪起始以来完整的自然日。
 
 ## 每日自动签到与重试策略
 
@@ -86,10 +87,119 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - 配置严格校验：`updateConfig` 对非布尔开关、非 `HH:MM`（00–23:59）时间、非数值抖动/刷新间隔抛出 400 错误且整体原子不部分生效；`refreshMinutes` 变更时重建刷新定时器。
 - 前端交互：弹窗具备 `role="dialog"`、`aria-modal="true"`、标题关联、初始焦点、Tab 焦点陷阱、Esc 关闭（带轮询清理）与关闭后焦点还原；`<label>` 均有对应 `for`；toast 与状态栏使用 `aria-live` / `role`；趋势图柱子支持键盘 Tab 聚焦、Enter/Space 与触屏点按查看明细（按 Esc 恢复默认）；浅色/深色主题与主按钮渐变的文字对比度均满足 WCAG AA。
 
+## 手机 App（局域网扫码绑定）
+
+提供安卓手机端 App（`android/` 目录，WebView 壳 + 本地静态服务 + 扫码绑定），与电脑端通过**局域网手机桥接服务**（`src/phone-link.mjs`）通信：绑定成功后电脑端快照实时推送到手机（SSE），并支持在手机端触发刷新与接口签到。
+
+### 绑定流程
+
+1. 电脑端打开完整浏览器面板（`启动看板.bat`），点击右上角 **「手机绑定」**，选择 **「开启手机桥接」**（默认在主端口 +1 起自动顺延，如 3458）。
+2. 首次开启会弹出 UAC 授权窗口（或点击弹窗内 **「添加防火墙放行」**），放行桥接端口的 Windows 入站规则；也可以手动以管理员运行 `scripts/allow-phone-link.bat [端口]`。
+3. 手机安装 APK（见下文），与电脑连接**同一 Wi-Fi**（路由器开启「AP 隔离 / 访客网络隔离」时无法互连），在 App 内点击「扫码绑定」扫描电脑面板弹窗中的二维码。
+4. 二维码内容为 `MODELBOARD|1|<局域网IP列表>|<端口>|<配对码>|<电脑名>`，配对码是独立令牌（DPAPI 加密保存在 `~/.config/model-board/phone-link.json`），与面板访问令牌完全隔离；「重置配对码」会让所有已绑定手机立即下线。
+
+### 手机端功能
+
+- **连接状态横幅**：实时（SSE 推送中）/ 重连中（指数退避）/ 失败，数据始终标注更新时间；SSE 断开自动降级为轮询兜底。
+- **数据更新及时**：电脑端每次快照重建（定时刷新、签到动作、强制刷新）都会实时推送到所有在线手机；手机端另有 20 秒兜底轮询与回到前台自动重连。
+- **总览**：今日签到进度、今日签到积分、下次自动签到时间。
+- **渠道卡片**：六大渠道余额/签到徽章，展开查看多账号明细、到期批次（3 天内到期高亮）、无到期余额与过期清零，SCNet / WorkBuddy 渠道可在手机端直接发起签到或领取。
+- **近 24 小时消耗图**与近 7 日日均（credits / tokens / 过期清零）。
+- **运行记录**：最近 30 条签到/绑定/调度日志。
+- 强制刷新、解绑电脑、深浅色跟随系统。
+
+### 安全边界
+
+- 桥接服务仅暴露 `/healthz`、`/api/pair`、`/api/board`、`/api/stream`、`/api/refresh`、`/api/checkin`，全部返回内容与面板一致（已脱敏，绝无密钥）。
+- `/api/pair` 限流（每 IP 5 分钟 10 次）；令牌错误一律 401；CORS 仅回显请求来源；重置配对码立即断开全部连接。
+- 手机 App 本地资源由壳内 `AssetHttpServer` 提供（仅绑定 127.0.0.1），配对码仅保存在 App 本地存储；跨公网访问需自行部署隧道，不建议将桥接端口暴露到公网。
+
+### APK 构建与安装
+
+- 产物：`android/ModelBoard-Mobile-v1.0.0.apk`（minSdk 26 / targetSdk 34，需 Android 8.0+）。传输到手机安装时，系统可能提示「未知来源应用」，允许即可。
+- 手工构建（无 Gradle 依赖，需 JDK 17+ 与 Android SDK build-tools/platform-34）：
+  1. `aapt2 compile --dir android/app/src/main/res -o res.zip && aapt2 link -o base.apk -I <platform>/android.jar --manifest android/app/src/main/AndroidManifest.xml --java gen res.zip`
+  2. `javac --release 8 -classpath <platform>/android.jar -d obj @(gen + android/app/src/main/java 下的 .java)`
+  3. `d8 --release --output . --min-api 26 --lib <platform>/android.jar obj/**/*.class`
+  4. 将 `classes.dex` 与 `android/app/src/main/assets/` 打入 `base.apk`（assets 位于 `assets/www/`）
+  5. `zipalign -f 4` 后用 `apksigner sign` 签名。
+
+## 手机 App 独立版（脱离电脑独立运行）
+
+`android-v2/` 目录提供完全脱离电脑端运行的独立版（versionName 2.0.0，同包名 `com.modelboard.board.app`）。电脑端 ModelBoard 不参与任何环节：Java 层直接移植 PC 端六渠道接口契约，聚合快照、接口签到与自动调度全部在手机本机完成。
+
+### 目标运行环境
+
+- Android 8.0+（minSdk 26，targetSdk 34）真机；无需电脑端常驻、无需局域网桥接。
+- 需要联网才能刷新数据与签到（直连各平台官方接口）；未联网时展示最近一次快照缓存。
+
+### 架构与保留的核心功能
+
+- **六渠道聚合看板**：WorkBuddy 国内/国际（多 base 轮询 + 严格 `isValidBoolish` 签到状态语义）、SCNet（Cookie 吸收 + 活动 claimed 严格 status=20 判定 + redeem 两次复核）、QwenWork（wallets 与 account-context 并行、PKCE S256 设备码授权）、豆包（overview 双回退解析、LOGIN_INVALID 识别）、蚂蚁 Mass（Cookie 白名单、dateOnly 到期口径）——与 PC 端 `src/*.mjs` 逐字段对齐移植。
+- **接口签到**：六渠道签到 + SCNet 活动领取，错误码语义（已签/无资格）原样保留；401 时 WorkBuddy 走 token refresh 续期后重试。
+- **每日自动签到调度**：`AlarmManager.setExactAndAllowWhileIdle` 精确闹钟，目标时间 HH:MM 按日期哈希稳定抖动 ±8 分钟；失败 30 分钟间隔重试 ×10 次，23:30 截止；重启后 `BootReceiver` 自动恢复调度；通知栏前台服务即时执行。
+- **账号管理**：App 内直接添加/删除各平台账号（WorkBuddy 令牌、QwenWork 设备码授权面板、SCNet/Mass/豆包 Cookie、豆包 UID），多账号支持。
+- **本地 UI**：WebView 壳 + `AssetHttpServer`（仅绑定 127.0.0.1:8399）+ `NativeBridge`（`@JavascriptInterface`），三页导航（看板/账号/设置）。
+
+### 可裁剪的部分（相对 PC 端 / v1）
+
+- 不依赖 Magpie 插件、本地 HTTP 后台、DPAPI 凭证库与 CDP 浏览器登录链路。
+- 不含扫码绑定、SSE 实时推送、24 小时消耗图与运行记录（凭证据历史重建的环比图表裁剪，保留当前额度/到期/签到全量口径）。
+- 豆包仅保留只读概览与签到状态查询，不拉起桌面客户端；OAuth 网页登录改为凭据直填 + QwenWork 设备码授权。
+
+### 数据存储（预期）
+
+- 凭证：`AndroidKeyStore` AES-GCM（256 位密钥、随机 12 字节 IV）加密后存于应用私有 `SharedPreferences`（`mb_secure_v2`），密钥不出安全硬件，卸载即销毁；内存中另有 LruCache 短路缓存。
+- 快照：仅驻内存（最近一次聚合结果），账号/调度配置落盘为普通私有 XML；不含任何明文密钥日志。
+- 与 v1 共享签名与包名但独立存储，互不读取。
+
+### 离线可用性（预期）
+
+- 冷启动优先渲染上次快照（内存缓存），顶部标注数据时间；刷新/签到需网络，失败按既有重试语义处理。
+- 飞行模式下看板、账号管理、设置全部可用；定时闹钟到点无网络时按失败重试策略补签。
+
+### 安装部署（预期）
+
+- 产物：`android-v2/ModelBoard-Mobile-v2.1.0.apk`（约 145 KB，已签名，minSdk 26 / targetSdk 34，versionCode 3）。
+- 与 v1 / v2.0 同包名同签名（versionCode 递增），**直接覆盖安装**即升级，保留系统授予的通知等权限；数据与 v1 互相独立，v2.0 → v2.1 覆盖升级保留已导入凭证。
+- 安装时系统可能提示「未知来源应用」，允许即可；无需电脑端配合配置。
+
+### 凭证一键同步（扫码导入，v2.1 新增）
+
+独立版 App 支持从电脑端**一键同步全部已登录凭证**，免去逐平台手动粘贴：
+
+1. 电脑端打开完整面板 → 顶栏「**同步到手机**」→「生成同步二维码」（需已开启手机桥接）。
+2. 手机独立版 App → 账号页 →「**扫码导入电脑凭证**」，对准二维码即可。
+3. 导入内容：WorkBuddy 国内/国际、QwenWork、豆包工作全部账号 + SCNet / 蚂蚁 Mass 单会话；导入后自动验证可用性并在看板展示。
+
+**安全模型**（电脑端 `src/cred-export.mjs` ↔ 手机端 `CredImporter.java`）：
+
+- 二维码内容为一次性 32 字节随机令牌（base64url），**仅显示于二维码、不落盘**；会话 2 分钟过期、领取一次即作废（防重放），可手动作废。
+- 凭证包在电脑端用 AES-256-GCM 加密，密钥 = PBKDF2-SHA256(令牌, 盐, 15 万次迭代)；局域网传输全程为密文，令牌本身就是解密密钥的唯一来源——二维码不给别人，密文拿到也无法解。
+- 电脑端服务仅保留令牌哈希与密文；明文凭证只在两端内存中瞬时存在；手机端解密后立即经 AndroidKeyStore 加密落盘。
+- 传输限于局域网桥接端口（复用手机桥接的限流与 CORS 语义）；跨公网不可用（也应避免）。
+- 备选方式：电脑弹窗可复制同步密文，在手机「粘贴同步密文」导入（适合摄像头不可用场景，安全性与扫码一致）。
+
+### 性能约束（预期）
+
+- 单 `classes.dex`（约 114 KB）、无三方依赖、无 native 库；冷启动为 WebView 加载本地资源，无网络阻塞。
+- 聚合刷新为单线程顺序执行六渠道请求，典型耗时受最慢平台接口约束；调度仅唤醒一次/天 + 失败重试，常驻内存占用以 WebView 渲染为主。
+- 前台服务仅在实际签到执行期间出现，日常无常驻通知。
+
+### APK 构建与安装
+
+- 手工构建步骤与 v1 相同（aapt2 → javac `--release 8` → d8 → Python zipfile 打包 assets+dex → zipalign 4 → `apksigner sign`），源码位于 `android-v2/app/src/main/`，assets 位于 `assets/www/`（构建时打入 APK 的 `assets/www/`，注意不要嵌套成 `assets/www/www/`）。
+
 ## 目录结构
 
 - `index.mjs`：Magpie 插件入口（拉起/接管后台、带令牌转发 RPC 与侧栏请求、导出工具）
 - `server.mjs`：本地 HTTP 后台（`createModelBoardServer` 可编程调用，便于临时端口隔离测试）
+- `src/phone-link.mjs`：局域网手机桥接服务（二维码配对、SSE 实时推送、独立配对令牌、防火墙辅助）
+- `android/`：安卓手机端 App（WebView 壳 `MainActivity` + 本地资源服务 `AssetHttpServer` + 扫码与看板页面 `assets/www/`）
+- `android-v2/`：独立版手机 App（Java 层直连六渠道官方接口，`Engine` 聚合 + `Scheduler` 签到调度 + `SecureStore` KeyStore 加密存储 + `CredImporter` 扫码导入凭证，脱离电脑运行；源码 `app/src/main/java/com/modelboard/board/app/`，页面 `assets/www/`）
+- `src/cred-export.mjs`：凭证同步导出服务（一次性会话、PBKDF2 派生密钥、AES-256-GCM 加密凭证包、领取即作废）
+- `scripts/allow-phone-link.bat`：Windows 防火墙放行桥接端口（自提权）
+- `page/vendor/qrcode.min.js`：二维码生成库（电脑面板弹窗本地化，符合 CSP）
 - `src/board.mjs`：聚合逻辑、快照脱敏与写入、签到执行与自动重试调度器
 - `src/secure-store.mjs`：DPAPI 加密、ACL 收紧与 API 令牌管理
 - `src/cdp-pipe.mjs`：无 TCP 端口的管道 CDP 客户端与独立 profile 浏览器启动器

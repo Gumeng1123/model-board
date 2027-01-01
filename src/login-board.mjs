@@ -214,7 +214,8 @@ export async function buildOauthGroupFromLogin(engine, provider, groupKey, title
       return null;
     }));
 
-    const showAcc = entries.length > 1;
+    // WorkBuddy 过期积分必须始终标注归属账号（即使只绑定 1 个账号），多账号平台同理
+    const showAcc = entries.length > 1 || provider === 'workbuddy' || provider === 'workbuddy-ai';
     entries.forEach((entry, idx) => {
       const r = results[idx] || { items: [], remainTotal: 0, quotaError: '加载失败', checkin: { supported, state: 'unknown', label: '未知', text: '' } };
       for (const it of r.items) allItems.push({ ...it, account: showAcc ? (maskSensitiveText(entry.label || '') || `账号${idx + 1}`) : '' });
