@@ -256,13 +256,6 @@
 
   <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
   <script src="/assets/qrcode.min.js?v=1"></script>
-  <script>
-    // 二维码库加载失败的兜底：动态重试一次（含缓存穿透参数），仍失败则标记不可用
-    if (typeof window.qrcode !== 'function') {
-      document.write('<script src="/assets/qrcode.min.js?r=" + Date.now()><\\/script>');
-      window.__qrRetry = true;
-    }
-  </script>
   <script src="/assets/render.js?v=7"></script>
   <script>
     window.BOARD_FULL_MODE = true;
