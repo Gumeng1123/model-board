@@ -662,6 +662,122 @@ $('#btn-cred-paste').addEventListener('click', async () => {
   await doCredImport(v);
 });
 
+// ---------- 检查更新（GitHub Releases） ----------
+let updateDownloading = false;
+
+function updShow(row, title, sub, showBtn, btnText) {
+  $('#upd-result-row').style.display = row ? '' : 'none';
+  if (!row) return;
+  $('#upd-result-title').textContent = title || '';
+  $('#upd-result-sub').textContent = sub || '';
+  const btn = $('#btn-do-update');
+  btn.style.display = showBtn ? '' : 'none';
+  if (btnText) btn.textContent = btnText;
+}
+
+async function pollDownloadDone() {
+  updateDownloading = true;
+  const btn = $('#btn-do-update');
+  for (let i = 0; i < 600; i++) { // 最长等 5 分钟
+    await new Promise(r => setTimeout(r, 500));
+    try {
+      const r = await Bridge.call('updateDownloadStatus');
+      const st = r && r.data && r.data.status;
+      if (st === 'done') {
+        updateDownloading = false;
+        btn.textContent = '安装更新';
+        updShow(true, '下载完成', '点击「安装更新」开始安装（系统可能询问是否允许安装）', true, '安装更新');
+        return;
+      }
+      if (st === 'failed' || st === 'none') {
+        updateDownloading = false;
+        updShow(true, '下载失败', '网络中断或存储不可用，请重试', true, '重新下载');
+        return;
+      }
+      if (i % 4 === 0) btn.textContent = '下载中…';
+    } catch (e) { /* 忽略轮询错误 */ }
+  }
+  updateDownloading = false;
+  updShow(true, '下载超时', '请重新下载', true, '重新下载');
+}
+
+async function doCheckUpdate(silent) {
+  const btn = $('#btn-check-update');
+  if (!silent) {
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+  }
+  try {
+    const r = await Bridge.call('checkUpdate');
+    if (r && r.ok) {
+      if (r.hasUpdate) {
+        const size = r.apkSize ? `（${(r.apkSize / 1024 / 1024).toFixed(1)} MB）` : '';
+        updShow(true, `发现新版本 ${r.latest}`, `当前 ${r.current} · 点击下载${size}，下载完成后安装`, true, '下载并安装');
+        if (silent) toast(`发现新版本 ${r.latest}，可在设置页更新`);
+      } else {
+        updShow(true, '已是最新版本', `当前 ${r.current} 就是最新发布版`, false);
+        if (!silent) toast('已是最新版本');
+      }
+    } else {
+      updShow(true, '检查失败', String((r && r.error) || '网络不可用'), false);
+      if (!silent) toast(String((r && r.error) || '检查失败'), true);
+    }
+  } catch (e) {
+    if (!silent) toast('检查更新失败：' + String(e.message || e), true);
+  } finally {
+    if (!silent) {
+      btn.disabled = false;
+      btn.textContent = '检查更新';
+    }
+  }
+}
+
+$('#btn-check-update').addEventListener('click', () => doCheckUpdate(false));
+
+$('#btn-do-update').addEventListener('click', async () => {
+  const btn = $('#btn-do-update');
+  if (updateDownloading) return;
+  if (btn.textContent.startsWith('安装更新')) {
+    btn.disabled = true;
+    try {
+      const r = await Bridge.call('installUpdate');
+      if (r && r.ok && r.data && r.data.needPermission) {
+        toast('请在接下来的页面允许「安装未知应用」，返回后重试', true, 6000);
+        updShow(true, '需要安装授权', '已跳转授权页：允许「来自此来源的应用」后返回，再点「安装更新」', true, '安装更新');
+      } else if (r && r.ok) {
+        toast('已发起安装');
+      } else {
+        toast(String((r && r.error) || '安装失败'), true);
+      }
+    } catch (e) {
+      toast('安装失败：' + String(e.message || e), true);
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  // 开始下载
+  btn.disabled = true;
+  btn.textContent = '准备下载…';
+  try {
+    const r = await Bridge.call('downloadUpdate');
+    if (r && r.ok) {
+      btn.disabled = false;
+      btn.textContent = '下载中…';
+      updShow(true, `正在下载 ${r.data.latest}`, '可在系统通知栏查看进度', true, '下载中…');
+      pollDownloadDone();
+    } else {
+      toast(String((r && r.error) || '下载失败'), true);
+      btn.disabled = false;
+      btn.textContent = '下载并安装';
+    }
+  } catch (e) {
+    toast('下载失败：' + String(e.message || e), true);
+    btn.disabled = false;
+    btn.textContent = '下载并安装';
+  }
+});
+
 // ---------- 设置页 ----------
 async function renderSettings() {
   try {
@@ -671,6 +787,10 @@ async function renderSettings() {
     if (n && n.data && n.data.nextRunAt) {
       const d = new Date(n.data.nextRunAt);
       $('#set-next').textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    const v = await Bridge.call('getAppVersion');
+    if (v && v.data && v.data.versionName) {
+      $('#upd-current').textContent = `积分看板独立版 v${v.data.versionName}`;
     }
   } catch (e) { /* 静默 */ }
 }
@@ -724,4 +844,6 @@ $('#btn-run-now').addEventListener('click', async () => {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !lastSnap) doRefresh(false);
   });
+  // 启动静默检查更新（延迟 3s，避免与首屏快照抢网络；有更新才提示）
+  setTimeout(() => doCheckUpdate(true), 3000);
 })();

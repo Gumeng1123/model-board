@@ -160,9 +160,21 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 
 ### 安装部署（预期）
 
-- 产物：`android-v2/ModelBoard-Mobile-v2.1.0.apk`（约 145 KB，已签名，minSdk 26 / targetSdk 34，versionCode 3）。
-- 与 v1 / v2.0 同包名同签名（versionCode 递增），**直接覆盖安装**即升级，保留系统授予的通知等权限；数据与 v1 互相独立，v2.0 → v2.1 覆盖升级保留已导入凭证。
+- 产物：`android-v2/ModelBoard-Mobile-v2.2.0.apk`（约 149 KB，已签名，minSdk 26 / targetSdk 34，versionCode 4）。
+- **APK 下载**：GitHub Releases 页 https://github.com/Gumeng1123/model-board/releases/latest 提供 `ModelBoard-Mobile-<版本>.apk`（也可直接用下面的应用内更新）。
+- 与 v1 / v2.0+ 同包名同签名（versionCode 递增），**直接覆盖安装**即升级，保留系统授予的权限；v2.0 → 之后版本覆盖升级保留已导入凭证。
 - 安装时系统可能提示「未知来源应用」，允许即可；无需电脑端配合配置。
+
+### 检查更新（应用内自动更新，v2.2 新增）
+
+独立版 App 内置更新能力，无需重新扫码传输：
+
+- **手动检查**：设置页 →「当前版本」卡片 →「检查更新」。读取 GitHub `releases/latest`，与当前版本号语义化比较（逐段数值），发现新版则显示版本号、体积与「下载并安装」按钮。
+- **自动下载**：交给系统 DownloadManager 下载 APK（可在通知栏查看进度），完成后一键调起安装器；Android 8+ 首次安装会引导到「安装未知应用」授权页，授权后返回重试即可。
+- **启动静默检查**：App 启动 3 秒后静默查询一次，只有发现新版才弹 toast 提示，不打扰日常使用。
+- 实现位于 `UpdateChecker.java`（仓库名内置 `Gumeng1123/model-board`，资产取 Release 中第一个 `.apk`）；无需任何存储权限（下载至应用私有 Downloads 目录）。
+
+**发版约定**：每次发新版本需 ① 更新 `AndroidManifest.xml` 的 versionCode/versionName 与 `BuildConfig.java`；② 构建产物命名 `ModelBoard-Mobile-<versionName>.apk`；③ 创建 GitHub Release（tag 为 `v<versionName>`）并上传 APK。App 的检查更新依赖 `releases/latest` 接口。
 
 ### 凭证一键同步（扫码导入，v2.1 新增）
 
@@ -196,7 +208,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - `server.mjs`：本地 HTTP 后台（`createModelBoardServer` 可编程调用，便于临时端口隔离测试）
 - `src/phone-link.mjs`：局域网手机桥接服务（二维码配对、SSE 实时推送、独立配对令牌、防火墙辅助）
 - `android/`：安卓手机端 App（WebView 壳 `MainActivity` + 本地资源服务 `AssetHttpServer` + 扫码与看板页面 `assets/www/`）
-- `android-v2/`：独立版手机 App（Java 层直连六渠道官方接口，`Engine` 聚合 + `Scheduler` 签到调度 + `SecureStore` KeyStore 加密存储 + `CredImporter` 扫码导入凭证，脱离电脑运行；源码 `app/src/main/java/com/modelboard/board/app/`，页面 `assets/www/`）
+- `android-v2/`：独立版手机 App（Java 层直连六渠道官方接口，`Engine` 聚合 + `Scheduler` 签到调度 + `SecureStore` KeyStore 加密存储 + `CredImporter` 扫码导入凭证 + `UpdateChecker` GitHub 应用内更新，脱离电脑运行；源码 `app/src/main/java/com/modelboard/board/app/`，页面 `assets/www/`）
 - `src/cred-export.mjs`：凭证同步导出服务（一次性会话、PBKDF2 派生密钥、AES-256-GCM 加密凭证包、领取即作废）
 - `scripts/allow-phone-link.bat`：Windows 防火墙放行桥接端口（自提权）
 - `page/vendor/qrcode.min.js`：二维码生成库（电脑面板弹窗本地化，符合 CSP）

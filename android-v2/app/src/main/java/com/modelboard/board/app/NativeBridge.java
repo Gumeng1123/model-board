@@ -359,6 +359,99 @@ public final class NativeBridge {
         });
     }
 
+    // ---------- 检查更新（GitHub Releases） ----------
+
+    @JavascriptInterface
+    public void getAppVersion(String cbId) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("versionName", UpdateChecker.currentVersion());
+            o.put("versionCode", UpdateChecker.currentVersionCode());
+        } catch (Exception ignored) {}
+        reply(cbId, ok(o));
+    }
+
+    /** 检查 GitHub 最新 Release（网络，异步）。 */
+    @JavascriptInterface
+    public void checkUpdate(String cbId) {
+        new Thread(() -> {
+            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest();
+            JSONObject o = new JSONObject();
+            try {
+                o.put("ok", v.ok);
+                o.put("hasUpdate", v.hasUpdate);
+                o.put("current", UpdateChecker.currentVersion());
+                o.put("latest", v.versionName);
+                o.put("tagName", v.tagName);
+                o.put("notes", v.notes);
+                o.put("publishedAt", v.publishedAt);
+                o.put("apkUrl", v.apkUrl);
+                o.put("apkSize", v.apkSize);
+                if (!v.error.isEmpty()) o.put("error", v.error);
+            } catch (Exception ignored) {}
+            reply(cbId, v.ok ? ok(o) : fail(v.error));
+        }, "mb-check-update").start();
+    }
+
+    /** 下载最新 APK（DownloadManager，异步）。 */
+    @JavascriptInterface
+    public void downloadUpdate(String cbId) {
+        new Thread(() -> {
+            UpdateChecker.VersionInfo v = UpdateChecker.checkLatest();
+            if (!v.ok) {
+                reply(cbId, fail(v.error.isEmpty() ? "未获取到最新版本信息" : v.error));
+                return;
+            }
+            long id = UpdateChecker.download(activity, v.apkUrl, v.versionName);
+            if (id <= 0) {
+                reply(cbId, fail("创建下载任务失败"));
+                return;
+            }
+            UpdateChecker.currentDownloadId = id;
+            JSONObject o = new JSONObject();
+            try { o.put("downloadId", id); o.put("latest", v.versionName); } catch (Exception ignored) {}
+            reply(cbId, ok(o));
+        }, "mb-download-update").start();
+    }
+
+    /** 查询下载进度状态：status = running/done/failed/none。 */
+    @JavascriptInterface
+    public void updateDownloadStatus(String cbId) {
+        int s = UpdateChecker.downloadStatus(activity, UpdateChecker.currentDownloadId);
+        JSONObject o = new JSONObject();
+        try {
+            o.put("status", s == 1 ? "done" : s == 0 ? "running" : s == -1 ? "failed" : "none");
+        } catch (Exception ignored) {}
+        reply(cbId, ok(o));
+    }
+
+    /** 安装已下载的 APK（未授权未知来源时返回 needPermission=true）。 */
+    @JavascriptInterface
+    public void installUpdate(String cbId) {
+        activity.runOnUiThread(() -> {
+            try {
+                if (!UpdateChecker.canInstall(activity)) {
+                    UpdateChecker.requestInstallPermission(activity);
+                    JSONObject o = new JSONObject();
+                    try { o.put("needPermission", true); } catch (Exception ignored) {}
+                    reply(cbId, ok(o));
+                    return;
+                }
+                java.io.File apk = UpdateChecker.downloadedApk(activity, UpdateChecker.currentDownloadId);
+                if (apk == null) {
+                    reply(cbId, fail("更新包尚未下载完成"));
+                    return;
+                }
+                UpdateChecker.install(activity, apk);
+                JSONObject o = new JSONObject();
+                try { o.put("started", true); } catch (Exception ignored) {}
+                reply(cbId, ok(o));
+            } catch (Exception e) {
+                reply(cbId, fail("安装失败：" + e.getMessage()));
+            }
+        });
+    }
+
     // ---------- 签到 ----------
 
     @JavascriptInterface
