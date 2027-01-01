@@ -98,6 +98,30 @@ function switchView(name) {
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
 
+// ---------- 平台图标（内联 SVG，theme 自适应） ----------
+// 每平台：渐变底 + 品牌化矢量图形；文本缩写作为 fallback 保留
+const PLAT_SVG = {
+  'workbuddy': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-wb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-wb)"/><path d="M13 30l5-12 6 8 6-8 5 12" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24" cy="15" r="3.2" fill="#fff"/></svg>',
+  'workbuddy-ai': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-wai" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-wai)"/><path d="M14 31l5-13 5 9 5-9 5 13" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M33 12l1.2 2.8L37 16l-2.8 1.2L33 20l-1.2-2.8L29 16l2.8-1.2z" fill="#fff"/><circle cx="17" cy="14" r="1.8" fill="#fff" opacity=".85"/></svg>',
+  'qwenwork': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-qw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-qw)"/><circle cx="23" cy="23" r="9.5" fill="none" stroke="#fff" stroke-width="3.2"/><path d="M30 30l6 6" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><circle cx="23" cy="23" r="3" fill="#fff"/></svg>',
+  'doubao-work': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-db" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0ea5e9"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-db)"/><path d="M15 18c0-2 1.6-3.5 3.6-3.5h10.8c2 0 3.6 1.5 3.6 3.5v6c0 5-4 9-9 9s-9-4-9-9z" fill="#fff"/><path d="M20 22.5c.9 1 4.2 1.6 6-0" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round"/><circle cx="19.5" cy="19.5" r="1.5" fill="#0ea5e9"/><circle cx="28.5" cy="19.5" r="1.5" fill="#0ea5e9"/><path d="M24 33v4" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>',
+  'scnet': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-sc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#f97316"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-sc)"/><circle cx="24" cy="24" r="6.5" fill="#fff"/><ellipse cx="24" cy="24" rx="15" ry="6" fill="none" stroke="#fff" stroke-width="2.2" transform="rotate(-24 24 24)" opacity=".9"/><ellipse cx="24" cy="24" rx="15" ry="6" fill="none" stroke="#fff" stroke-width="2.2" transform="rotate(24 24 24)" opacity=".9"/></svg>',
+  'mass': '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mbg-ma" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6a00"/><stop offset="1" stop-color="#ffb300"/></linearGradient></defs><rect width="48" height="48" rx="12" fill="url(#mbg-ma)"/><path d="M17 34c-2.5-3-3.5-7.5-1.5-11.5C17.8 18 22 15.5 26 16c1-2 3.5-2.8 5.5-1.6 1.8 1 2.6 3.2 2 5.1 1.6 2.2 2.2 5.2 1.2 8-1.6 4.6-6.5 7.5-11.2 7.5-2.4 0-4.7-.7-6.5-3z" fill="#fff"/><circle cx="27.5" cy="19.5" r="1.6" fill="#ff6a00"/></svg>',
+};
+
+/** 平台图标 HTML：SVG 可用则用 SVG（无 id 冲突处理——同一平台图标可在页面多处出现，改为每次唯一 id）。 */
+let mbSvgSeq = 0;
+function platIconHtml(plat, fallbackText) {
+  let svg = PLAT_SVG[plat];
+  if (svg) {
+    // 渐变 id 需要全局唯一，避免同页多实例引用第一个（display:none 容器里的）defs
+    svg = svg.replace(/id="(mbg-[a-z-]+)"/g, (m, base) => 'id="' + base + '-' + (++mbSvgSeq) + '"')
+             .replace(/url\(#(mbg-[a-z-]+)\)/g, (m, base) => 'url(#' + base + '-' + mbSvgSeq + ')');
+    return svg;
+  }
+  return esc(fallbackText || (plat || '?').slice(0, 2).toUpperCase());
+}
+
 // ---------- 看板渲染 ----------
 let lastSnap = null;
 
@@ -119,9 +143,37 @@ function badgeOf(state, label) {
 }
 
 function renderBoard() {
-  if (!lastSnap) return;
+  if (!lastSnap) {
+    // 首次快照尚未就绪：显示加载占位而非空白
+    const groupsEl = $('#groups');
+    if (groupsEl && !groupsEl.dataset.loaded) {
+      groupsEl.innerHTML = '<div class="empty-accts">正在加载看板数据…</div>';
+    }
+    return;
+  }
   const snap = lastSnap;
   $('#hd-time').textContent = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+  const groupsEl = $('#groups');
+  groupsEl.dataset.loaded = '1';
+
+  // 引擎级失败（无 summary/groups 字段）：显示错误与重试入口，而不是误报「未绑定账号」
+  if (!snap.summary || !snap.groups) {
+    const errMsg = String(snap.error || '引擎未能生成快照');
+    $('#sum-total').textContent = '-';
+    $('#sum-credits').textContent = '-';
+    groupsEl.innerHTML =
+      '<div class="group" style="padding:16px">' +
+      '<div class="group-error">' + esc(errMsg) + '</div>' +
+      '<div class="checkin-row"><button class="btn" id="btn-board-retry">重新加载</button></div>' +
+      '</div>';
+    const retry = $('#btn-board-retry');
+    if (retry) retry.addEventListener('click', () => {
+      groupsEl.innerHTML = '<div class="empty-accts">正在重新加载…</div>';
+      doRefresh(true);
+    });
+    return;
+  }
 
   const st = snap.summary || {};
   $('#sum-total').textContent = `${st.totalChecked ?? 0} / ${st.totalCheckTargets ?? 0}`;
@@ -136,7 +188,6 @@ function renderBoard() {
     } else el.textContent = '';
   }).catch(() => {});
 
-  const groupsEl = $('#groups');
   groupsEl.innerHTML = '';
   const groups = snap.groups || [];
 
@@ -151,7 +202,7 @@ function renderBoard() {
     const headMeta = groupMeta(g);
     sec.innerHTML = `
       <div class="group-head" role="button" aria-expanded="false">
-        <div class="g-icon">${esc(g.icon || '?')}</div>
+        <div class="g-icon g-icon-svg">${platIconHtml(g.key || g.provider, g.icon)}</div>
         <div class="g-main" style="min-width:0">
           <div class="g-name">${esc(g.title)}</div>
           <div class="g-meta">${esc(headMeta)}</div>
@@ -358,6 +409,17 @@ const PLAT_META = {
   'mass': ['蚂', '蚂蚁 Mass'],
 };
 
+/** 给平台选择 chips 注入小图标（一次性）。 */
+function decoratePlatChips() {
+  $$('#plat-pick .plat-chip').forEach(chip => {
+    if (chip.dataset.decorated) return;
+    chip.dataset.decorated = '1';
+    const plat = chip.dataset.plat;
+    const meta = PLAT_META[plat] || [plat.toUpperCase(), plat];
+    chip.innerHTML = '<span class="plat-chip-icon">' + platIconHtml(plat, meta[0]) + '</span>' + esc(meta[1].replace(/（.*?）/, ''));
+  });
+}
+
 function updatePlatUI() {
   const f = PLAT_FIELDS[curPlat];
   $('#lbl-input').textContent = f.label;
@@ -401,7 +463,7 @@ async function renderAccounts() {
         else if (av.cookieTail) tail = `Cookie ···${esc(av.cookieTail)}`;
         card.innerHTML = `
           <div class="acc-head">
-            <div class="acc-icon">${esc(meta[0])}</div>
+            <div class="acc-icon acc-icon-svg">${platIconHtml(plat, meta[0])}</div>
             <div style="min-width:0">
               <div class="acc-name">${esc(a.label || meta[1])}</div>
               <div class="acc-tail">${esc(meta[1])}${tail ? ' · ' + tail : ''}</div>
@@ -418,7 +480,7 @@ async function renderAccounts() {
       card.className = 'card acc-card';
       card.innerHTML = `
         <div class="acc-head">
-          <div class="acc-icon">超</div>
+          <div class="acc-icon acc-icon-svg">${platIconHtml('scnet', '超')}</div>
           <div style="min-width:0">
             <div class="acc-name">${esc(r.scnet.userName || 'SCNet 会话')}</div>
             <div class="acc-tail">国家超算 SCNet${r.scnet.mobile ? ' · ' + esc(r.scnet.mobile) : ''}</div>
@@ -433,7 +495,7 @@ async function renderAccounts() {
       card.className = 'card acc-card';
       card.innerHTML = `
         <div class="acc-head">
-          <div class="acc-icon">蚂</div>
+          <div class="acc-icon acc-icon-svg">${platIconHtml('mass', '蚂')}</div>
           <div style="min-width:0">
             <div class="acc-name">蚂蚁 Mass 会话</div>
             <div class="acc-tail">maas.antdigital.com${r.mass.cookieTail ? ' · ···' + esc(r.mass.cookieTail) : ''}</div>
@@ -546,6 +608,7 @@ $('#btn-qw-poll').addEventListener('click', async () => {
 
 // ---------- 凭证扫码导入（电脑端「同步到手机」） ----------
 let scanStream = null, scanRAF = 0, scanCancel = false;
+let scanTrack = null, scanTorchOn = false;
 
 function credState(msg, isErr) {
   const el = $('#cred-import-state');
@@ -591,6 +654,8 @@ async function ensureCamera() {
 function stopScan() {
   scanCancel = true;
   cancelAnimationFrame(scanRAF);
+  scanTrack = null;
+  scanTorchOn = false;
   if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
   const v = $('#scan-video');
   if (v) v.srcObject = null;
@@ -599,7 +664,7 @@ function stopScan() {
 
 async function startScan() {
   $('#scan-box').style.display = 'flex';
-  $('#scan-hint').textContent = '正在启动摄像头…';
+  $('#scan-hint').textContent = '正在检查相机权限…';
   const granted = await ensureCamera();
   if (!granted) {
     stopScan();
@@ -607,14 +672,33 @@ async function startScan() {
     return;
   }
   try {
-    scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: false,
-    });
+    // 优先后置摄像头；能力受限的设备自动降级（SystemWebView 模拟器/平板可能无 environment 标签）
+    let stream = null, usedFallback = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+    } catch (e1) {
+      usedFallback = true;
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+    scanStream = stream;
     const video = $('#scan-video');
-    video.srcObject = scanStream;
-    await video.play();
-    $('#scan-hint').textContent = '对准电脑端「同步到手机」二维码';
+    video.srcObject = stream;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('autoplay', '');
+    try { scanTrack = stream.getVideoTracks()[0] || null; } catch (ignored) { scanTrack = null; }
+    try { await video.play(); } catch (e) {
+      // 个别 WebView 需用户手势后 play()；等待一帧后重试一次
+      await new Promise(res => setTimeout(res, 250));
+      try { await video.play(); } catch (ignored) {}
+    }
+    if (usedFallback) {
+      $('#scan-hint').textContent = '未找到后置摄像头，已使用可用摄像头';
+    } else {
+      $('#scan-hint').textContent = '对准电脑端「同步到手机」二维码（保持 15~30cm）';
+    }
     scanCancel = false;
     tickScan();
   } catch (e) {
@@ -623,27 +707,62 @@ async function startScan() {
   }
 }
 
+/** 把视频当前帧绘制到画布；mode: full=全帧缩放到 ≤maxW，crop=中央正方形原分辨率裁剪。 */
+function drawFrame(ctx, video, canvas, mode, maxW) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  if (mode === 'crop') {
+    const side = Math.min(vw, vh);
+    const sx = (vw - side) / 2, sy = (vh - side) / 2;
+    canvas.width = side; canvas.height = side;
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+  } else {
+    const w = Math.min(maxW, vw);
+    const h = Math.round(vh / vw * w);
+    canvas.width = w; canvas.height = h;
+    ctx.drawImage(video, 0, 0, w, h);
+  }
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
 function tickScan() {
   const video = $('#scan-video');
   const canvas = document.createElement('canvas');
-  let frames = 0;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  let frames = 0, stage = 0, lastStageAt = Date.now();
+  const hintEl = $('#scan-hint');
   const loop = () => {
     if (scanCancel) return;
+    const now = Date.now();
+    // 每 4 秒推进一个识别阶段，并在提示区反映当前策略
+    if (now - lastStageAt > 4000) { stage = (stage + 1) % 4; lastStageAt = now; }
     if (video.readyState >= video.HAVE_ENOUGH_DATA && frames++ % 2 === 0) {
-      const w = 480;
-      const h = Math.round(video.videoHeight / video.videoWidth * w) || 360;
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(video, 0, 0, w, h);
+      // 阶段：0 全帧 1024 / 1 中央裁剪原分辨率 / 2 全帧 640 / 3 全帧 1280（远距离小码）
+      const strategies = [
+        () => drawFrame(ctx, video, canvas, 'full', 1024),
+        () => drawFrame(ctx, video, canvas, 'crop', 0),
+        () => drawFrame(ctx, video, canvas, 'full', 640),
+        () => drawFrame(ctx, video, canvas, 'full', 1280),
+      ];
       try {
-        const img = ctx.getImageData(0, 0, w, h);
-        const code = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-        if (code && code.data && code.data.startsWith('MODELBOARD-EXPORT|')) {
-          stopScan();
-          doCredImport(code.data);
-          return;
+        for (const s of strategies) {
+          const img = s();
+          if (!img) continue;
+          const code = window.jsQR(img.data, img.width, img.height, {
+            inversionAttempts: stage % 2 === 0 ? 'attemptBoth' : 'dontInvert',
+          });
+          if (code && code.data && code.data.startsWith('MODELBOARD-EXPORT|')) {
+            stopScan();
+            doCredImport(code.data);
+            return;
+          }
         }
-      } catch {}
+        if (hintEl && stage === 1 && now - lastStageAt < 1500) {
+          hintEl.textContent = '将二维码完整置于取景框中央（15~30cm）';
+        } else if (hintEl && stage === 3 && now - lastStageAt < 1500) {
+          hintEl.textContent = '仍未识别：请拉近距离或点击屏幕调亮二维码后重试';
+        }
+      } catch (ignored) {}
     }
     scanRAF = requestAnimationFrame(loop);
   };
@@ -833,13 +952,16 @@ $('#btn-run-now').addEventListener('click', async () => {
 // ---------- 启动 ----------
 (async function init() {
   updatePlatUI();
+  decoratePlatChips();
   try {
     const r = await Bridge.call('getSnapshot');
     if (r && r.summary) {
       lastSnap = r;
       renderBoard();
+    } else {
+      renderBoard(); // 显示加载占位
     }
-  } catch (e) { /* 引擎尚未就绪，等推送 */ }
+  } catch (e) { renderBoard(); /* 引擎尚未就绪，等推送 */ }
   // 页面可见时轻刷新
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !lastSnap) doRefresh(false);

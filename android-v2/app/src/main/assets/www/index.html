@@ -50,7 +50,16 @@
       display: flex; align-items: center; justify-content: center;
       font-size: 14px; font-weight: 700; color: #fff;
       background: linear-gradient(135deg, #6366f1, #38bdf8);
+      overflow: hidden;
     }
+    .acc-icon-svg { background: none; }
+    .acc-icon-svg svg { width: 100%; height: 100%; display: block; border-radius: 10px; }
+
+    .plat-chip-icon {
+      width: 20px; height: 20px; border-radius: 6px; flex: none;
+      display: inline-flex; overflow: hidden;
+    }
+    .plat-chip-icon svg { width: 100%; height: 100%; display: block; border-radius: 6px; }
     .acc-name { font-weight: 650; font-size: 14px; }
     .acc-tail { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
     .acc-del { margin-left: auto; color: var(--err); background: none; border: none; font-size: 12.5px; padding: 6px; cursor: pointer; }
@@ -128,7 +137,7 @@
       </div>
       <div class="next-run" id="sum-next"></div>
 
-      <div id="groups"></div>
+      <div id="groups"><div class="empty-accts">正在加载看板数据…</div></div>
 
       <footer class="foot">ModelBoard 独立版 v2 · 数据直连各官方接口，凭证加密存储于本机</footer>
     </section>

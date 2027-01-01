@@ -177,6 +177,7 @@
           把电脑端已登录的全部平台凭证<strong>加密同步</strong>到手机的独立版 App，免去逐平台手动粘贴。
           凭证以 AES-256-GCM 密文经局域网传输，密钥由二维码令牌派生，不会明文出现在网络中。
         </p>
+        <div id="cred-export-error" class="login-status err" style="display:none;margin-bottom:8px"></div>
         <div class="btn-row" style="justify-content:flex-end">
           <button type="button" class="primary" id="btn-cred-export-start">生成同步二维码</button>
         </div>
@@ -255,6 +256,13 @@
 
   <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
   <script src="/assets/qrcode.min.js?v=1"></script>
+  <script>
+    // 二维码库加载失败的兜底：动态重试一次（含缓存穿透参数），仍失败则标记不可用
+    if (typeof window.qrcode !== 'function') {
+      document.write('<script src="/assets/qrcode.min.js?r=" + Date.now()><\\/script>');
+      window.__qrRetry = true;
+    }
+  </script>
   <script src="/assets/render.js?v=7"></script>
   <script>
     window.BOARD_FULL_MODE = true;
@@ -734,17 +742,20 @@
       // 渲染二维码
       const qrBox = $('phone-qr');
       qrBox.innerHTML = '';
-      if (qrcodeText && typeof window.qrcode === 'function') {
-        try {
-          const qr = window.qrcode(0, 'M');
-          qr.addData(qrcodeText, 'Byte');
-          qr.make();
-          qrBox.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-          const svg = qrBox.querySelector('svg');
-          if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
-        } catch (e) {
-          qrBox.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请使用下方手动输入方式</div>';
-        }
+      if (!qrcodeText) return;
+      if (typeof window.qrcode !== 'function') {
+        qrBox.innerHTML = '<div style="color:#111;font-size:12px;padding:16px;text-align:center;max-width:200px;white-space:normal">二维码组件未加载。<br>请按 <strong>Ctrl+F5</strong> 强制刷新页面后重试。</div>';
+        return;
+      }
+      try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(qrcodeText, 'Byte');
+        qr.make();
+        qrBox.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+        const svg = qrBox.querySelector('svg');
+        if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
+      } catch (e) {
+        qrBox.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请使用下方手动输入方式</div>';
       }
     }
     async function phoneApi(action, extra = {}) {
@@ -833,25 +844,45 @@
     function paintCredQr(qrcodeText) {
       const box = $('cred-qr');
       box.innerHTML = '';
-      if (qrcodeText && typeof window.qrcode === 'function') {
-        try {
-          const qr = window.qrcode(0, 'M');
-          qr.addData(qrcodeText, 'Byte');
-          qr.make();
-          box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-          const svg = box.querySelector('svg');
-          if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
-        } catch (e) {
-          box.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请重试</div>';
-        }
+      if (!qrcodeText) return;
+      if (typeof window.qrcode !== 'function') {
+        // 二维码库未加载（旧进程静态资源缓存/加载失败）：给出明确提示而非静默空白
+        box.innerHTML = '<div style="color:#111;font-size:12px;padding:16px;text-align:center;max-width:200px;white-space:normal">二维码组件未加载。<br>请按 <strong>Ctrl+F5</strong> 强制刷新页面后重试；<br>密文仍可通过下方「复制同步密文」导入。</div>';
+        return;
+      }
+      try {
+        const qr = window.qrcode(0, 'M');
+        qr.addData(qrcodeText, 'Byte');
+        qr.make();
+        box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+        const svg = box.querySelector('svg');
+        if (svg) { svg.style.width = '188px'; svg.style.height = '188px'; svg.setAttribute('shape-rendering', 'crispEdges'); }
+      } catch (e) {
+        box.innerHTML = '<div style="color:#111;font-size:12px;padding:20px">二维码生成失败，请重试</div>';
       }
     }
     async function startCredExport() {
       credStatus('');
       clearInterval(credExpireTimer);
+      const errBox = $('cred-export-error');
+      if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
       try {
         const r = await phoneApi('cred-export');
-        if (!r.ok) { toast(r.error || '创建导出会话失败', true); return; }
+        if (!r.ok) {
+          const msg = r.error || '创建导出会话失败';
+          // 错误展示进弹窗内（toast 易被忽略），并针对桥接未开启给出跳转引导
+          if (errBox) {
+            errBox.textContent = '✗ ' + msg;
+            errBox.style.display = '';
+          }
+          if (msg.includes('桥接')) {
+            toast(msg + '——正在为你打开「手机绑定」面板', true, 7000);
+            setTimeout(() => { $('modal-cred-export').style.display = 'none'; openPhoneModal(); }, 900);
+          } else {
+            toast(msg, true, 6000);
+          }
+          return;
+        }
         credStep('qr');
         paintCredQr(r.qrcode);
         $('cred-manual-payload').value = r.qrcode || '';
@@ -883,15 +914,30 @@
         }, 2000);
         setTimeout(() => clearInterval(poll), 180000);
       } catch (e) {
-        toast('创建导出会话失败：' + e.message, true);
+        // 旧版本服务进程（无 cred-export 路由）会返回「不支持的操作」，提示重启
+        const msg = String(e.message || e);
+        const errBox = $('cred-export-error');
+        if (errBox) {
+          errBox.textContent = msg.includes('不支持的操作')
+            ? '✗ 当前服务进程为旧版本，请完全退出 ModelBoard 并重新启动后再试'
+            : ('✗ 创建导出会话失败：' + msg);
+          errBox.style.display = '';
+        }
+        toast('创建导出会话失败：' + msg, true, 7000);
       }
     }
     $('btn-open-cred-export').addEventListener('click', () => {
       $('modal-cred-export').style.display = 'flex';
-      // 桥接未开启时直接引导
+      const errBox = $('cred-export-error');
+      if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      // 桥接未开启时在弹窗内给出引导（比仅 toast 更醒目）
       phoneApi('status').then(r => {
         if (!r.info?.enabled) {
+          const msg = '请先开启手机桥接：点击下方「打开手机绑定面板」';
+          if (errBox) { errBox.textContent = '✗ ' + msg; errBox.style.display = ''; }
           toast('请先在「手机绑定」中开启手机桥接，再同步凭证', true, 6000);
+        } else if (!r.info?.running && r.info?.startError) {
+          if (errBox) { errBox.textContent = '✗ 桥接启动失败：' + r.info.startError; errBox.style.display = ''; }
         }
       }).catch(() => {});
       credStep('btn');
