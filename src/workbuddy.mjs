@@ -77,7 +77,7 @@ export function parseWorkBuddyResources(payload, now = Date.now()) {
   return out;
 }
 
-export async function fetchWorkBuddyPackages(auth, realm = 'cn', { fetchImpl = fetch } = {}) {
+export async function fetchWorkBuddyPackages(auth, realm = 'cn', { fetchImpl = fetch, now = Date.now() } = {}) {
   if (!auth?.access) return { ok: false, error: '缺少 WorkBuddy 登录凭证' };
   const site = SITES[realm] || SITES.cn;
   const headers = {
@@ -109,7 +109,7 @@ export async function fetchWorkBuddyPackages(auth, realm = 'cn', { fetchImpl = f
       let j = null;
       try { j = JSON.parse(text); } catch {}
       if (r.ok && j && (j.code === 0 || j.code === undefined) && j.data) {
-        return { ok: true, packages: parseWorkBuddyResources(j) };
+        return { ok: true, packages: parseWorkBuddyResources(j, now) };
       }
       lastError = `HTTP ${r.status} ${j?.msg || j?.message || ''}`.trim();
     } catch (e) {

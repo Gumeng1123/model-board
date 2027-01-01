@@ -103,7 +103,8 @@ test('mass: parseMassPlanPayload and fetchMassPlans parse real DTMaaS response',
 import { parseWorkBuddyResources, fetchWorkBuddyPackages } from '../src/workbuddy.mjs';
 
 test('WorkBuddy 积分包按每笔真实到期时间拆分（含时区、备用到期字段与 2049 占位过滤）', async () => {
-  const now = Date.now();
+  // 固定时间基准，避免测试数据中的到期日期随真实时间流逝而失效（时间炸弹）
+  const now = Date.parse('2026-12-26T12:00:00+08:00');
   const payload = {
     code: 0,
     data: {
@@ -125,6 +126,11 @@ test('WorkBuddy 积分包按每笔真实到期时间拆分（含时区、备用�
   assert.equal(parsed[2].expireMs, null);
   assert.equal(parsed[2].remain, 88);
 
+  // 过期批次必须被过滤：以晚于 2027-01-05 的固定基准时间验证
+  const laterParsed = parseWorkBuddyResources(payload, Date.parse('2027-01-06T12:00:00+08:00'));
+  assert.equal(laterParsed.length, 1); // 仅 2049 永久礼包保留
+  assert.equal(laterParsed[0].remain, 88);
+
   let calls = 0;
   const mockFetch = async (url) => {
     calls++;
@@ -132,7 +138,7 @@ test('WorkBuddy 积分包按每笔真实到期时间拆分（含时区、备用�
     assert.match(url, /\/v2\/billing/);
     return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
   };
-  const res = await fetchWorkBuddyPackages({ access: 'tok', uid: 'u1' }, 'cn', { fetchImpl: mockFetch });
+  const res = await fetchWorkBuddyPackages({ access: 'tok', uid: 'u1' }, 'cn', { fetchImpl: mockFetch, now });
   assert.equal(res.ok, true);
   assert.equal(calls, 2);
   assert.equal(res.packages[0].remain, 57.6);
