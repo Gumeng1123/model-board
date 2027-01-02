@@ -58,10 +58,16 @@ public final class SecureStore {
     }
 
     private String enc(String plain) throws Exception {
-        byte[] iv = new byte[IV_LEN];
-        new SecureRandom().nextBytes(iv);
+        // 注意：AndroidKeyStore 的 AES-GCM 密钥在 setRandomizedEncryptionRequired(true) 下
+        // 禁止调用方传入 IV（Cipher.init(ENCRYPT_MODE, key, spec) 会抛
+        // "Caller-provided IV not permitted"）。必须让 Keystore 自己生成随机 IV，
+        // 再用 cipher.getIV() 取回，随密文一同落盘。
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE, key(), new GCMParameterSpec(GCM_TAG_BITS, iv));
+        c.init(Cipher.ENCRYPT_MODE, key());
+        byte[] iv = c.getIV();
+        if (iv == null || iv.length == 0) {
+            throw new IllegalStateException("Keystore 未返回随机 IV");
+        }
         byte[] ct = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
         byte[] out = new byte[iv.length + ct.length];
         System.arraycopy(iv, 0, out, 0, iv.length);
