@@ -28,6 +28,8 @@ public final class CredImporter {
         public int importedAccounts;
         public int importedScnet;
         public int importedMass;
+        public int failedAccounts;
+        public String failedReason = "";
         public String summary = "";
     }
 
@@ -175,6 +177,18 @@ public final class CredImporter {
         return c;
     }
 
+    /** 单条账号落盘：失败只记账不中断（其余账号仍可导入），并保留失败原因。 */
+    private static boolean saveAccount(AccountStore store, String platform, AccountStore.Entry e, Result out) {
+        try {
+            store.upsert(platform, e, "key");
+            return true;
+        } catch (Exception ex) {
+            out.failedAccounts++;
+            if (out.failedReason.isEmpty()) out.failedReason = ex.getMessage() == null ? String.valueOf(ex) : ex.getMessage();
+            return false;
+        }
+    }
+
     /** 将解密后的 payload 写入 AccountStore。逐平台调用既有验证语义（同手动登录）。 */
     static Result applyPayload(JSONObject payload, AccountStore store, Engine engine) {
         Result out = new Result();
@@ -198,8 +212,7 @@ public final class CredImporter {
                         e.uid = uid;
                         e.label = Json.optStr(a, "label");
                         e.auth = auth;
-                        store.upsert(plat, e, "key");
-                        out.importedAccounts++;
+                        if (saveAccount(store, plat, e, out)) out.importedAccounts++;
                     }
                 }
                 // QwenWork
@@ -219,8 +232,7 @@ public final class CredImporter {
                         e.label = Json.optStr(a, "label");
                         e.plan = Json.optStr(a, "plan");
                         e.auth = auth;
-                        store.upsert("qwenwork", e, "key");
-                        out.importedAccounts++;
+                        if (saveAccount(store, "qwenwork", e, out)) out.importedAccounts++;
                     }
                 }
                 // 豆包
@@ -238,8 +250,7 @@ public final class CredImporter {
                         e.label = Json.optStr(a, "label");
                         if (e.label.isEmpty()) e.label = "豆包工作账号";
                         e.auth = auth;
-                        store.upsert("doubao-work", e, "key");
-                        out.importedAccounts++;
+                        if (saveAccount(store, "doubao-work", e, out)) out.importedAccounts++;
                     }
                 }
             }
@@ -271,9 +282,14 @@ public final class CredImporter {
                 sb.append("账号 ").append(out.importedAccounts);
                 if (out.importedScnet > 0) sb.append(" · SCNet");
                 if (out.importedMass > 0) sb.append(" · 蚂蚁 Mass");
+                if (out.failedAccounts > 0) {
+                    sb.append("（").append(out.failedAccounts).append(" 个保存失败：")
+                            .append(out.failedReason).append("）");
+                }
                 out.summary = sb.toString();
             } else {
                 out.error = "凭证包内没有可导入的账号";
+                if (out.failedAccounts > 0) out.error = "账号保存失败：" + out.failedReason;
             }
         } catch (Exception e) {
             out.ok = false;

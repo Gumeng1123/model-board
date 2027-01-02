@@ -154,9 +154,14 @@ public final class AccountStore {
         return null;
     }
 
-    /** 保存或更新账号（按 key 去重；同一账号重新登录只更新凭证）。 */
+    /**
+     * 保存或更新账号（按 key 去重；同一账号重新登录只更新凭证）。
+     * 失败时抛异常，由调用方转成「导入/绑定失败」提示——绝不静默吞掉（旧实现返回原 entry，
+     * 导致页面显示成功、实际一条都没写盘）。
+     */
     public synchronized Entry upsert(String platform, Entry entry, String keyField) {
         try {
+            String field = keyField == null ? "" : keyField;
             JSONObject accounts = Json.obj(data.opt("accounts"));
             if (accounts == null) {
                 accounts = new JSONObject();
@@ -164,15 +169,13 @@ public final class AccountStore {
             }
             JSONArray arr = accounts.optJSONArray(platform);
             if (arr == null) arr = new JSONArray();
-            String keyVal = keyField != null && !keyField.isEmpty()
-                    ? Json.optStr(entry.toJson(), keyField)
-                    : entry.id;
+            String keyVal = !field.isEmpty() ? Json.optStr(entry.toJson(), field) : entry.id;
             if (keyVal == null || keyVal.isEmpty()) keyVal = entry.id;
             int idx = -1;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = Json.obj(arr.opt(i));
                 if (o == null) continue;
-                String k = Json.optStr(o, keyField);
+                String k = field.isEmpty() ? "" : Json.optStr(o, field);
                 if (k.isEmpty()) k = Json.optStr(o, "id");
                 if (keyVal.equals(k)) { idx = i; break; }
             }
@@ -195,7 +198,7 @@ public final class AccountStore {
             notifyChanged();
             return merged;
         } catch (Exception e) {
-            return entry;
+            throw new IllegalStateException("保存账号失败：" + e.getMessage(), e);
         }
     }
 
@@ -245,7 +248,14 @@ public final class AccountStore {
     }
 
     public static String newId() {
-        return "acc_" + SecureStore.randomToken(4).replace("-", "").replace("_", "").substring(0, 8).toLowerCase(Locale.US);
+        // 必须保证长度足够：旧实现用 randomToken(4)（4 字节 base64url 无填充仅 6 个字符）
+        // 再 substring(0, 8)，必然抛 StringIndexOutOfBoundsException；而 upsert 又把异常吞掉，
+        // 结果四平台账号「导入/登录成功」却从未落盘（只有走独立字段的 SCNet/Mass 显示出来）。
+        byte[] b = new byte[6];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(12);
+        for (byte x : b) sb.append(String.format(Locale.US, "%02x", x & 0xff));
+        return "acc_" + sb;
     }
 
     // ---------- SCNet 会话 ----------

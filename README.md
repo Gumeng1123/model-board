@@ -126,7 +126,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 
 ## 手机 App 独立版（脱离电脑独立运行）
 
-`android-v2/` 目录提供完全脱离电脑端运行的独立版（当前 versionName 2.4.1，同包名 `com.modelboard.board.app`）。电脑端 ModelBoard 不参与任何环节：Java 层直接移植 PC 端六渠道接口契约，聚合快照、接口签到与自动调度全部在手机本机完成。
+`android-v2/` 目录提供完全脱离电脑端运行的独立版（当前 versionName 2.4.3，同包名 `com.modelboard.board.app`）。电脑端 ModelBoard 不参与任何环节：Java 层直接移植 PC 端六渠道接口契约，聚合快照、接口签到与自动调度全部在手机本机完成。
 
 ### 目标运行环境
 
@@ -160,8 +160,12 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 
 ### 安装部署（预期）
 
-- 产物：`android-v2/ModelBoard-Mobile-v2.4.1.apk`（约 205 KB，已签名，minSdk 26 / targetSdk 34，versionCode 9）。
+- 产物：`android-v2/ModelBoard-Mobile-v2.4.3.apk`（约 205 KB，已签名，minSdk 26 / targetSdk 34，versionCode 11）。
 - 2.4.1 修复：`SecureStore` 改用 Keystore 自生成 IV（`Cipher.init(ENCRYPT_MODE, key)` + `cipher.getIV()`），解决 AndroidKeyStore 随机化 GCM 密钥下报 `Caller-provided IV not permitted` 导致的所有落盘失败（导入密文/登录保存都会触发）。
+- 2.4.2 修复：`AccountStore.list("all")` 展开四平台（`workbuddy` / `workbuddy-ai` / `qwenwork` / `doubao-work`）并抽出 `collect()`，修复账号页只显示 SCNet/Mass 的问题。
+- 2.4.3 修复（真机复现并验证）：`AccountStore.newId()` 用 `randomToken(4)`（4 字节 base64url 无填充仅 6 个字符）再 `substring(0, 8)`，**必然抛 `StringIndexOutOfBoundsException`**；`upsert()` 的 `catch` 又把异常静默吞掉并返回原 entry，导致「导入成功/绑定成功」但四平台账号从未写盘（只有走 `saveScnet/saveMass` 独立路径的 SCNet/Mass 能显示）。
+  - 修复：`newId()` 改为 6 字节随机数转 12 位十六进制（`acc_xxxxxxxxxxxx`）；`upsert()` 失败改为抛出 `IllegalStateException`，由调用方转成明确失败提示；`CredImporter.applyPayload()` 逐条 `saveAccount()` 容错并汇总失败数/原因，不再一条失败中断整包导入。
+  - 真机验证（Redmi K40 / Android 17）：导入离线密文后 `listAccounts` 由 `n:0` → `n:5`，账号页显示 5 个账号 + SCNet + Mass 共 7 条；重启 App 后仍在；看板 6 渠道全部正常（5/6 已签到、425 积分）；覆盖安装 v2.4.3 后原数据保留。
 - **APK 下载**：GitHub Releases 页 https://github.com/Gumeng1123/model-board/releases/latest 提供 `ModelBoard-Mobile-<版本>.apk`（也可直接用下面的应用内更新）。
 - 与 v1 / v2.0+ 同包名同签名（versionCode 递增），**直接覆盖安装**即升级，保留系统授予的权限；v2.0 → 之后版本覆盖升级保留已导入凭证。
 - 安装时系统可能提示「未知来源应用」，允许即可；无需电脑端配合配置。
