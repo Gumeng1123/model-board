@@ -76,7 +76,7 @@ public final class WorkBuddyAuth {
         StringBuilder sb = new StringBuilder(authUrl);
         sb.append(authUrl.contains("?") ? '&' : '?');
         sb.append("version=").append(app);
-        sb.append("&loginSessionId=").append(SecureStore.randomToken(16).replaceAll("[^0-9a-zA-Z]", "").toLowerCase(java.util.Locale.US));
+        sb.append("&loginSessionId=").append(hex32());
         out.ok = true;
         out.state = state;
         out.authUrl = sb.toString();
@@ -174,5 +174,17 @@ public final class WorkBuddyAuth {
 
     private static String enc(String s) {
         try { return URLEncoder.encode(s == null ? "" : s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    /** 32 位小写十六进制随机串（对应 PC 端 crypto.randomUUID().replace(/-/g,'')）。 */
+    private static String hex32() {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte x : b) {
+            sb.append(Character.forDigit((x >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(x & 0xF, 16));
+        }
+        return sb.toString();
     }
 }
