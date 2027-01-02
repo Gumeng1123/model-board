@@ -17,7 +17,12 @@ const buildTools = process.env.MB_ANDROID_BUILD_TOOLS
 const prevBuild = path.join(home, 'WorkBuddy AI', '2027-01-02-01-43-43');
 const androidJar = process.env.MB_ANDROID_JAR
   || path.join(prevBuild, 'sdk-dl', 'sdk', 'android-34', 'android.jar');
-const d8Jar = process.env.MB_D8_JAR || path.join(buildTools, 'lib', 'd8.jar');
+// D8 候选：某些 build-tools 自带的旧版 d8 在 JDK21 下会内部 NPE，故支持逐个回退
+const d8Jars = [
+  process.env.MB_D8_JAR,
+  path.join(prevBuild, 'sdk-dl', 'r8.jar'),
+  path.join(buildTools, 'lib', 'd8.jar'),
+].filter(p => p && fs.existsSync(p));
 
 const keystore = process.argv[2] || path.join(prevBuild, 'apk-build', 'debug.keystore');
 const storePass = process.argv[3] || 'modelboard';
@@ -77,11 +82,23 @@ run(javacBin, ['--release', '8', '-encoding', 'UTF-8', '-classpath', androidJar,
 const dexOut = path.join(work, 'dexout');
 fs.mkdirSync(dexOut, { recursive: true });
 const classes = collect(objDir, n => n.endsWith('.class'));
-if (fs.existsSync(d8Jar)) {
-  run(javaBin, ['-cp', d8Jar, 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', androidJar, '--output', dexOut, ...classes]);
-} else {
-  run(path.join(buildTools, 'd8.bat'), ['--release', '--min-api', '26', '--lib', androidJar, '--output', dexOut, ...classes]);
+// D8 用 @argfile 传类路径：命令行直接展开大量 class（含空格路径）会触发 D8 内部 NPE
+const dexArgsFile = path.join(work, 'dexargs.txt');
+fs.writeFileSync(dexArgsFile, classes.map(p => p.replace(/\\/g, '/')).join('\n'), 'utf8');
+let dexBuilt = false;
+for (const jar of d8Jars) {
+  try {
+    run(javaBin, ['-cp', jar, 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', androidJar, '--output', dexOut, '@' + dexArgsFile]);
+    dexBuilt = true;
+    console.log(`dex 生成成功（D8: ${jar}）`);
+    break;
+  } catch (e) {
+    console.warn(`D8 失败（${jar}）：${e.message.split('\n')[0]}`);
+    fs.rmSync(dexOut, { recursive: true, force: true });
+    fs.mkdirSync(dexOut, { recursive: true });
+  }
 }
+if (!dexBuilt) throw new Error('所有 D8 候选均失败，无法生成 classes.dex');
 const dexFile = path.join(dexOut, 'classes.dex');
 
 // 4. 组装 unsigned.apk（Python zipfile 保留 base.apk 原条目，追加 classes.dex 与 assets/...）

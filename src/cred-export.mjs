@@ -8,10 +8,13 @@
 //  - 明文凭证只在组装与两端解密瞬间存在于内存，不写任何文件
 //  - /cred-challenge 无需认证（仅能证明令牌正确，才能拿到派生参数）；/cred-payload 需 Bearer 令牌
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 const SESSION_TTL_MS = 120_000;
+const OFFLINE_TTL_MS = 7 * 24 * 3600_000; // 离线密文有效期提示（7 天）
 const PBKDF2_ITERS = 150_000;
 const PLAT_KEYS = ['workbuddy', 'workbuddy-ai', 'qwenwork', 'doubao-work'];
+const OFFLINE_VER = '2'; // v2 = 明文先 deflateRaw 再加密（密文体积约减半）
 
 function timingSafeEqualStr(a, b) {
   const ba = Buffer.from(String(a || ''));
@@ -84,6 +87,56 @@ function collectPayload(engine, authStore) {
 export function createCredExporter({ engine, authStore, logHistory = () => {} }) {
   // 运行时唯一会话；内存中保存 { tokenHash, salt, ctB64, ivLen, exp, used, createdAt }
   let session = null;
+
+  /**
+   * 生成「离线密文」（自包含、不依赖电脑在线/同网）：
+   * 把一次性令牌与加密包直接拼进同一段文本，手机端本地派生密钥并解密即可导入，
+   * 不再访问电脑的 3458 端口。格式：MODELBOARD-OFFLINE|2|<tokenB64url>|<envelopeB64>
+   * 明文 = deflateRaw(JSON payload)；envelope = salt[16] | iv[12] | tag[16] | ct；
+   * 密钥 = PBKDF2-SHA256(token, salt, 150k, 32B)。
+   * 安全性：密文等价于密码，泄露即可解密；建议用后即删，7 天后手机端拒绝导入。
+   */
+  function createOfflineBlob() {
+    const { accounts, scnet, mass, total } = collectPayload(engine, authStore);
+    if (total === 0) {
+      return { ok: false, error: '电脑端暂无任何凭证，请先在电脑端登录后再导出' };
+    }
+    const now = Date.now();
+    const payload = {
+      v: 2,
+      at: now,
+      offline: true,
+      counts: {
+        accounts: Object.values(accounts).reduce((s, l) => s + l.length, 0),
+        scnet: scnet ? 1 : 0,
+        mass: mass ? 1 : 0,
+      },
+      accounts, scnet, mass,
+    };
+    const token = crypto.randomBytes(32).toString('base64url');
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.createHmac('sha256', Buffer.concat([Buffer.from(token), Buffer.from('|'), salt]))
+      .digest().subarray(0, 12);
+    const key = crypto.pbkdf2Sync(Buffer.from(token), salt, PBKDF2_ITERS, 32, 'sha256');
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const plain = zlib.deflateRawSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
+    const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const envelope = Buffer.concat([salt, iv, tag, ct]).toString('base64');
+    const blob = ['MODELBOARD-OFFLINE', OFFLINE_VER, token, envelope].join('|');
+    logHistory({
+      type: 'cred-export', target: 'cred-export', provider: 'cred-export', providerLabel: '凭证同步',
+      outcome: 'done', ok: true,
+      message: `已生成离线同步密文（${payload.counts.accounts} 个账号 / SCNet ${payload.counts.scnet} / Mass ${payload.counts.mass}）`,
+    });
+    return {
+      ok: true,
+      blob,
+      counts: payload.counts,
+      generatedAt: now,
+      expiresInMs: OFFLINE_TTL_MS,
+    };
+  }
 
   function sweep() {
     if (session && (session.used || Date.now() > session.exp)) session = null;
@@ -196,5 +249,5 @@ export function createCredExporter({ engine, authStore, logHistory = () => {} })
   const sweeper = setInterval(sweep, 30_000);
   if (sweeper.unref) sweeper.unref();
 
-  return { createSession, challenge, payloadFor, revoke, status };
+  return { createSession, createOfflineBlob, challenge, payloadFor, revoke, status };
 }

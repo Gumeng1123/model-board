@@ -417,7 +417,9 @@ function updatePlatUI() {
   $('#inp-uid').style.display = f.uid ? '' : 'none';
   $('#row-refresh').style.display = f.refresh ? '' : 'none';
   $('#login-qw').style.display = curPlat === 'qwenwork' ? '' : 'none';
-  // 手动输入对 qwenwork 也可用（粘贴 token）
+  $('#login-wb').style.display = (curPlat === 'workbuddy' || curPlat === 'workbuddy-ai') ? '' : 'none';
+  $('#login-scnet').style.display = curPlat === 'scnet' ? '' : 'none';
+  // 手动输入对所有平台都可用（粘贴 token / cookie 兜底）
 }
 
 $$('#plat-pick .plat-chip').forEach(chip => {
@@ -558,9 +560,9 @@ $('#btn-qw-start').addEventListener('click', async () => {
     const d = r && r.data;
     if (d && d.url) {
       qwNonce = d.nonce;
-      $('#qw-state').textContent = '已打开授权页，完成后回到这里点击「检查授权结果」';
-      // 在 WebView 内直接跳转（完成后手动返回）
-      location.href = d.url;
+      $('#qw-state').textContent = '已在系统浏览器打开授权页，完成后回到这里点击「检查授权结果」';
+      // 交给系统浏览器打开：WebView 内跳转会被本地壳拦截，无法完成授权
+      try { await Bridge.call('openUrl', d.url); } catch (ignored) { /* 老版本桥无此方法时仍可手动复制链接 */ }
     } else {
       toast(String((r && r.error) || '无法发起授权'), true);
     }
@@ -592,6 +594,147 @@ $('#btn-qw-poll').addEventListener('click', async () => {
   } finally {
     btn.disabled = false;
     btn.textContent = '检查授权结果';
+  }
+});
+
+// ---------- WorkBuddy 官方 OAuth 登录（手机本机直连官方，不经过电脑） ----------
+let wbPending = null;   // { platform, state }
+let wbTimer = 0;
+let wbPolling = false;
+
+function stopWbPolling() {
+  clearInterval(wbTimer);
+  wbTimer = 0;
+  wbPolling = false;
+}
+
+$('#btn-wb-start').addEventListener('click', async () => {
+  const plat = curPlat;
+  const btn = $('#btn-wb-start');
+  btn.disabled = true;
+  btn.textContent = '正在向官方申请登录…';
+  stopWbPolling();
+  try {
+    const r = await Bridge.call('wbStartAuth', plat);
+    const d = r && r.data;
+    if (!d || !d.state) {
+      toast(String((r && r.error) || '发起官方授权失败'), true);
+      return;
+    }
+    wbPending = { platform: plat, state: d.state };
+    $('#wb-state').textContent = '已在系统浏览器打开官方登录页。请完成登录后回到本 App，这里会自动完成绑定。';
+    toast('已打开系统浏览器，请完成登录');
+    // 自动轮询授权结果（用户切到浏览器再切回来时继续）
+    wbPolling = false;
+    wbTimer = setInterval(() => { pollWbLogin(true); }, 2000);
+  } catch (e) {
+    toast(String(e.message || e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '打开 WorkBuddy 官方授权页';
+  }
+});
+
+$('#btn-wb-poll').addEventListener('click', () => pollWbLogin(false));
+
+async function pollWbLogin(silent) {
+  if (!wbPending || wbPolling) return;
+  wbPolling = true;
+  try {
+    const r = await Bridge.call('wbPollAuth', wbPending.platform, wbPending.state);
+    if (r && r.ok && r.pending) {
+      if (!silent) toast('尚未完成登录，请在浏览器完成授权后重试');
+      return;
+    }
+    stopWbPolling();
+    if (r && r.ok) {
+      const label = r.accountLabel || (r.data && r.data.accountLabel) || '账号';
+      toast('绑定成功：' + label);
+      $('#wb-state').textContent = '授权完成：' + label;
+      wbPending = null;
+      renderAccounts();
+      doRefresh(true);
+    } else {
+      const msg = String((r && r.error) || '授权失败');
+      $('#wb-state').textContent = msg;
+      toast(msg, true);
+      wbPending = null;
+    }
+  } catch (e) {
+    if (!silent) toast(String(e.message || e), true);
+  } finally {
+    wbPolling = false;
+  }
+}
+
+// 回到前台时立即检查一次（用户从浏览器授权页切回）
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wbPending) pollWbLogin(true);
+});
+
+// ---------- SCNet 短信验证码登录（手机本机直连官方） ----------
+function scnetSmsState(msg, isErr) {
+  const el = $('#scnet-state');
+  if (el) { el.textContent = msg || ''; el.style.color = isErr ? 'var(--err, #f87171)' : 'var(--ok, #34d399)'; }
+}
+
+$('#btn-scnet-send').addEventListener('click', async () => {
+  const btn = $('#btn-scnet-send');
+  const phone = $('#inp-scnet-phone').value.trim();
+  if (!phone) { toast('请先填写手机号', true); return; }
+  btn.disabled = true;
+  btn.textContent = '发送中…';
+  scnetSmsState('正在向 SCNet 官方请求短信验证码…');
+  try {
+    const r = await Bridge.call('scnetSmsSend', phone);
+    if (r && r.ok) {
+      const sent = (r.phone || (r.data && r.data.phone) || phone);
+      scnetSmsState('✓ 验证码已发送至 ' + sent + '，请查收短信');
+      toast('验证码已发送');
+      $('#inp-scnet-code').focus();
+    } else {
+      const msg = String((r && r.error) || '发送失败');
+      scnetSmsState(msg, true);
+      toast(msg, true);
+    }
+  } catch (e) {
+    const msg = String(e.message || e);
+    scnetSmsState(msg, true);
+    toast(msg, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '获取短信验证码';
+  }
+});
+
+$('#btn-scnet-submit').addEventListener('click', async () => {
+  const btn = $('#btn-scnet-submit');
+  const code = $('#inp-scnet-code').value.trim();
+  if (!code) { toast('请填写短信验证码', true); return; }
+  btn.disabled = true;
+  btn.textContent = '登录中…';
+  scnetSmsState('正在向 SCNet 官方提交验证码…');
+  try {
+    const r = await Bridge.call('scnetSmsSubmit', code);
+    if (r && r.ok) {
+      const label = r.accountLabel || (r.data && r.data.accountLabel) || 'SCNet 账号';
+      scnetSmsState('✓ 登录成功：' + label);
+      toast('SCNet 登录成功');
+      $('#inp-scnet-code').value = '';
+      renderAccounts();
+      doRefresh(true);
+    } else {
+      const msg = String((r && r.error) || '登录失败');
+      scnetSmsState(msg, true);
+      toast(msg, true);
+    }
+  } catch (e) {
+    const msg = String(e.message || e);
+    scnetSmsState(msg, true);
+    toast(msg, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '验证码登录';
   }
 });
 
@@ -870,17 +1013,43 @@ document.addEventListener('visibilitychange', () => {
 });
 $('#btn-cred-paste').addEventListener('click', async () => {
   const raw = $('#inp-cred-paste').value.trim();
-  if (!raw) { toast('请先粘贴同步密文', true); return; }
-  // 前缀大小写不敏感：部分输入法/复制工具会把 MODELBOARD-EXPORT 改成 MODELBOARD-export，
-  // 统一把前缀规范化为大写后再交给解析与导入逻辑
-  const m = raw.match(/^modelboard-export\|/i);
-  if (!m) {
-    toast('密文格式不对：应为 MODELBOARD-EXPORT|1|… 开头', true);
+  if (!raw) { toast('请先粘贴离线密文', true); return; }
+  if (/^modelboard-offline\|/i.test(raw)) {
+    await doOfflineImport(raw);
     return;
   }
-  const v = 'MODELBOARD-EXPORT|' + raw.slice(m[0].length);
-  await doCredImport(v);
+  if (/^modelboard-export\|/i.test(raw)) {
+    // 兼容旧版「同步密文」（指针串）：仍需手机与电脑同一网络
+    const v = 'MODELBOARD-EXPORT|' + raw.slice(raw.indexOf('|') + 1);
+    await doCredImport(v);
+    return;
+  }
+  toast('密文格式不对：应为 MODELBOARD-OFFLINE|… 开头（离线同步密文）', true);
 });
+
+/** 离线密文导入：本机解密，全部不联网（无需电脑在线/同一网络）。 */
+async function doOfflineImport(blobText) {
+  credState('正在本机解密并导入…');
+  try {
+    const r = await Bridge.call('importOfflineCred', blobText);
+    if (r && r.ok) {
+      const summary = (r.data && typeof r.data === 'string') ? r.data : (r.summary || '完成');
+      credState('✓ 已导入：' + summary);
+      toast('离线密文导入成功：' + summary, false);
+      $('#inp-cred-paste').value = '';
+      renderAccounts();
+      doRefresh(true);
+    } else {
+      const msg = String((r && r.error) || '离线密文导入失败');
+      credState(msg, true);
+      toast(msg, true);
+    }
+  } catch (e) {
+    const msg = '离线密文导入失败：' + String(e.message || e);
+    credState(msg, true);
+    toast(msg, true);
+  }
+}
 
 // ---------- 检查更新（GitHub Releases） ----------
 let updateDownloading = false;

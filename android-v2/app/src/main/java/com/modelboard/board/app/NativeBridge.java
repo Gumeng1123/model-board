@@ -560,6 +560,196 @@ public final class NativeBridge {
         }
     }
 
+    /** 用系统浏览器打开外部链接（官方授权页）。 */
+    @JavascriptInterface
+    public void openUrl(String url, String cbId) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
+            reply(cbId, fail("链接不合法"));
+            return;
+        }
+        activity.openExternal(url);
+        JSONObject o = new JSONObject();
+        try { o.put("opened", true); } catch (Exception ignored) {}
+        reply(cbId, ok(o));
+    }
+
+    // ---------- WorkBuddy 官方 OAuth（手机本机直连，无需电脑） ----------
+
+    /** 第一步：向官方申请 state + 授权页 URL，并用系统浏览器打开授权页。 */
+    @JavascriptInterface
+    public void wbStartAuth(final String platform, final String cbId) {
+        new Thread(() -> {
+            try {
+                WorkBuddyAuth.StateRes s = WorkBuddyAuth.startState(platform);
+                if (!s.ok) {
+                    reply(cbId, fail(s.error));
+                    return;
+                }
+                activity.storeFlow("wb:" + s.state, "1");
+                activity.openExternal(s.authUrl);
+                JSONObject d = new JSONObject();
+                d.put("state", s.state);
+                d.put("authUrl", s.authUrl);
+                d.put("platform", platform);
+                d.put("method", "web-oauth");
+                reply(cbId, ok(d));
+            } catch (Exception e) {
+                reply(cbId, fail("发起官方授权失败：" + e.getMessage()));
+            }
+        }, "mb-wb-start").start();
+    }
+
+    /**
+     * 第二步：轮询一次授权结果。pending=true 表示用户尚未在浏览器完成登录；
+     * 拿到 token 后继续拉取账号资料、官方接口实测、落盘，一次性返回结果。
+     */
+    @JavascriptInterface
+    public void wbPollAuth(final String platform, final String state, final String cbId) {
+        new Thread(() -> {
+            try {
+                WorkBuddyAuth.PollRes p = WorkBuddyAuth.pollOnce(platform, state);
+                if (!p.ok) {
+                    reply(cbId, fail(p.error));
+                    return;
+                }
+                if (p.pending) {
+                    JSONObject pending = new JSONObject();
+                    pending.put("ok", true);
+                    pending.put("pending", true);
+                    reply(cbId, pending);
+                    return;
+                }
+                JSONObject result = completeWorkBuddyLogin(platform, state, p);
+                reply(cbId, result);
+            } catch (Exception e) {
+                reply(cbId, fail("授权结果处理失败：" + e.getMessage()));
+            }
+        }, "mb-wb-poll").start();
+    }
+
+    private JSONObject completeWorkBuddyLogin(String platform, String state, WorkBuddyAuth.PollRes p) throws Exception {
+        String access = p.access;
+        String domain = p.domain;
+        String enterpriseId = p.enterpriseId;
+
+        // 拉取账号资料（最多重试 ~20 秒）
+        JSONObject who = null;
+        long deadline = System.currentTimeMillis() + 20000;
+        while (System.currentTimeMillis() < deadline) {
+            who = WorkBuddyAuth.fetchAccount(platform, access, domain, state);
+            if (who != null && !Json.optStr(who, "uid").isEmpty()) break;
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+        }
+        String uid = who == null ? "" : Json.optStr(who, "uid");
+        if (uid.isEmpty()) uid = WorkBuddyAuth.jwtSub(access);
+        if (uid.isEmpty()) return fail("未获取到账号 UID，请重试登录");
+        if (who != null && Json.optStr(who, "enterpriseId").length() > 0) enterpriseId = Json.optStr(who, "enterpriseId");
+
+        JSONObject auth = new JSONObject();
+        auth.put("provider", platform);
+        auth.put("access", access);
+        auth.put("refresh", p.refresh);
+        auth.put("expires", p.expiresAt > 0 ? p.expiresAt : System.currentTimeMillis() + 28L * 86400000L);
+        auth.put("domain", domain);
+        auth.put("uid", uid);
+        auth.put("enterpriseId", enterpriseId);
+
+        WorkBuddyProvider.Auth a = WorkBuddyProvider.Auth.fromJson(auth);
+        a.provider = platform;
+        WorkBuddyProvider.MeterRes pkg = WorkBuddyProvider.fetchPackages(a, "workbuddy-ai".equals(platform) ? "intl" : "cn");
+        if (!pkg.ok) {
+            WorkBuddyProvider.CheckinStatus st = WorkBuddyProvider.fetchCheckinStatus(a);
+            if (!st.ok) return fail("凭证验证未通过：" + (pkg.error.isEmpty() ? st.error : pkg.error));
+        }
+
+        String label = who == null ? "" : Json.optStr(who, "nickname", "phoneNumber", "name");
+        if (label.isEmpty()) label = WorkBuddyAuth.jwtName(access);
+        if (label.isEmpty()) label = "账号 ·" + uid.substring(Math.max(0, uid.length() - 4));
+
+        AccountStore.Entry entry = new AccountStore.Entry();
+        entry.key = platform + ":" + uid;
+        entry.uid = uid;
+        entry.label = label;
+        entry.auth = auth;
+        AccountStore.Entry saved = store.upsert(platform, entry, "key");
+        engine.clearCache();
+
+        JSONObject d = ok(true);
+        d.put("accountLabel", saved.label);
+        d.put("uid", uid);
+        d.put("platform", platform);
+        return d;
+    }
+
+    // ---------- SCNet 短信验证码登录（手机本机直连，无需电脑） ----------
+
+    private ScnetSmsLogin scnetSms = new ScnetSmsLogin();
+
+    /** 发送 SCNet 短信验证码。 */
+    @JavascriptInterface
+    public void scnetSmsSend(final String phone, final String cbId) {
+        new Thread(() -> {
+            try {
+                JSONObject r = scnetSms.send(phone);
+                if (r.optBoolean("ok")) {
+                    JSONObject d = ok(true);
+                    d.put("phone", Json.optStr(r, "phone"));
+                    reply(cbId, d);
+                } else {
+                    reply(cbId, fail(Json.optStr(r, "error")));
+                }
+            } catch (Exception e) {
+                reply(cbId, fail("发送失败：" + e.getMessage()));
+            }
+        }, "mb-scnet-sms").start();
+    }
+
+    /** 提交 SCNet 短信验证码并保存会话。 */
+    @JavascriptInterface
+    public void scnetSmsSubmit(final String code, final String cbId) {
+        new Thread(() -> {
+            try {
+                JSONObject r = scnetSms.submit(code, store, engine);
+                if (r.optBoolean("ok")) {
+                    JSONObject d = ok(true);
+                    d.put("accountLabel", Json.optStr(r, "accountLabel"));
+                    reply(cbId, d);
+                } else {
+                    reply(cbId, fail(Json.optStr(r, "error")));
+                }
+            } catch (Exception e) {
+                reply(cbId, fail("验证码登录失败：" + e.getMessage()));
+            }
+        }, "mb-scnet-sms-submit").start();
+    }
+
+    // ---------- 离线同步密文导入（不依赖电脑在线/同一网络） ----------
+
+    @JavascriptInterface
+    public void importOfflineCred(final String blobText, final String cbId) {
+        new Thread(() -> {
+            try {
+                if (blobText == null || blobText.trim().isEmpty()) {
+                    reply(cbId, fail("密文内容为空"));
+                    return;
+                }
+                CredImporter.Result r = OfflineCredImporter.importBlob(blobText, store, engine);
+                if (r.ok) {
+                    JSONObject d = ok(r.summary);
+                    d.put("summary", r.summary);
+                    d.put("accounts", r.importedAccounts);
+                    d.put("scnet", r.importedScnet);
+                    d.put("mass", r.importedMass);
+                    reply(cbId, d);
+                } else {
+                    reply(cbId, fail(r.error));
+                }
+            } catch (Exception e) {
+                reply(cbId, fail("导入失败：" + e.getMessage()));
+            }
+        }, "mb-offline-import").start();
+    }
+
     /** QwenWork 设备码轮询（登录完成后调用）。 */
     @JavascriptInterface
     public void pollQwenLogin(String nonce, String cbId) {

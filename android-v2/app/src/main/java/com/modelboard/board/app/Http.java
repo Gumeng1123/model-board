@@ -19,12 +19,18 @@ public final class Http {
         public final String body;
         public final boolean ok;
         public final List<String> setCookies;
+        public final String location;
 
         Resp(int status, String body, List<String> setCookies) {
+            this(status, body, setCookies, "");
+        }
+
+        Resp(int status, String body, List<String> setCookies, String location) {
             this.status = status;
             this.body = body;
             this.ok = status >= 200 && status < 300;
             this.setCookies = setCookies;
+            this.location = location == null ? "" : location;
         }
 
         public JSONObject json() {
@@ -98,10 +104,23 @@ public final class Http {
                 conn.setRequestMethod(method);
             }
             int status = conn.getResponseCode();
-            List<String> setCookies = conn.getHeaderFields() == null ? null : conn.getHeaderFields().get("Set-Cookie");
+            // 大小写不敏感地收集 Set-Cookie（部分服务端返回 set-cookie 小写键）
+            List<String> setCookies = null;
+            Map<String, java.util.List<String>> fields = conn.getHeaderFields();
+            if (fields != null) {
+                for (Map.Entry<String, java.util.List<String>> fe : fields.entrySet()) {
+                    if (fe.getKey() != null && "set-cookie".equalsIgnoreCase(fe.getKey()) && fe.getValue() != null) {
+                        if (setCookies == null) setCookies = new java.util.ArrayList<>();
+                        setCookies.addAll(fe.getValue());
+                    }
+                }
+            }
+            String location = "";
+            try { location = conn.getHeaderField("Location"); } catch (Exception ignored) {}
+            if (location == null) location = "";
             InputStream is = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String text = readAll(is);
-            return new Resp(status, text, setCookies);
+            return new Resp(status, text, setCookies, location);
         } catch (Exception e) {
             return new Resp(-1, "ERR:" + e.getClass().getSimpleName() + ":" + e.getMessage(), null);
         } finally {

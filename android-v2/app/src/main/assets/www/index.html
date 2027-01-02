@@ -159,15 +159,18 @@
       <div id="accounts-list"></div>
 
       <div class="card form-card">
-        <div class="form-title">从电脑一键同步</div>
-        <div class="form-sub">电脑端打开「完整面板 → 同步到手机」生成二维码，扫码即导入全部凭证（加密传输，二维码 2 分钟一次性有效）</div>
-        <button id="btn-cred-scan" class="btn primary big">扫码导入电脑凭证</button>
-        <details class="cred-manual" style="margin-top:10px">
-          <summary style="color:var(--muted);font-size:12px;cursor:pointer">无法扫码？粘贴同步密文</summary>
-          <textarea id="inp-cred-paste" placeholder="粘贴电脑端「同步到手机」弹窗中复制的密文（可选的备用方式）" style="margin-top:8px"></textarea>
-          <button id="btn-cred-paste" class="btn ghost big" style="margin-top:8px">导入密文</button>
-        </details>
+        <div class="form-title">离线同步密文（推荐 · 无需电脑在线/同一网络）</div>
+        <div class="form-sub">电脑端「同步到手机」→「生成离线同步密文」，把整段文本发到手机（微信/邮件均可），粘贴导入即可。密文自包含加密包，7 天内有效，导入后建议删除聊天记录。</div>
+        <textarea id="inp-cred-paste" placeholder="粘贴 MODELBOARD-OFFLINE|… 整段离线密文（在电脑端「生成离线同步密文」）" style="min-height:96px;font-family:monospace;font-size:11px"></textarea>
+        <button id="btn-cred-paste" class="btn primary big" style="margin-top:8px">导入离线密文</button>
         <div class="state-note" id="cred-import-state"></div>
+      </div>
+
+      <div class="card form-card">
+        <div class="form-title">扫码导入（同一 Wi-Fi 下）</div>
+        <div class="form-sub">电脑端开启「手机桥接」后生成同步二维码，手机与电脑处于同一 Wi-Fi 时扫码即导入全部凭证（2 分钟一次性有效）</div>
+        <button id="btn-cred-scan" class="btn ghost big">扫码导入电脑凭证</button>
+        <div class="state-note">说明：扫码方式需要手机与电脑在同一局域网；不满足时请用上方「离线同步密文」。</div>
       </div>
 
       <div class="card form-card">
@@ -180,6 +183,26 @@
           <button class="plat-chip" data-plat="doubao-work">豆包工作</button>
           <button class="plat-chip" data-plat="scnet">SCNet</button>
           <button class="plat-chip" data-plat="mass">蚂蚁 Mass</button>
+        </div>
+
+        <!-- WorkBuddy 官方授权（手机本机直连） -->
+        <div id="login-wb" style="display:none">
+          <button id="btn-wb-start" class="btn primary big">打开 WorkBuddy 官方授权页</button>
+          <div class="state-note" id="wb-state">将在系统浏览器打开官方登录页，完成登录后回到这里，会自动完成绑定（也可点下方按钮手动检查）</div>
+          <button id="btn-wb-poll" class="btn ghost big" style="margin-top:8px">检查授权结果</button>
+        </div>
+
+        <!-- SCNet 短信验证码登录（手机本机直连） -->
+        <div id="login-scnet" style="display:none">
+          <label for="inp-scnet-phone">手机号</label>
+          <input id="inp-scnet-phone" type="tel" autocomplete="off" placeholder="SCNet 绑定的手机号">
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="btn-scnet-send" class="btn ghost big" style="flex:1">获取短信验证码</button>
+          </div>
+          <label for="inp-scnet-code">短信验证码</label>
+          <input id="inp-scnet-code" type="text" inputmode="numeric" autocomplete="off" placeholder="6 位验证码">
+          <button id="btn-scnet-submit" class="btn primary big" style="margin-top:10px">验证码登录</button>
+          <div class="state-note" id="scnet-state"></div>
         </div>
 
         <div id="login-qw" style="display:none">

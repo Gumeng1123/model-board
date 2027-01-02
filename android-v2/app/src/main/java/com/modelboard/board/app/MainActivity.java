@@ -317,13 +317,33 @@ public final class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String url = String.valueOf(request.getUrl());
-            // 仅放行本地资产服务器（外部授权页按原逻辑拦截在 WebView 外处理）
-            return !url.startsWith(LOCAL_ORIGIN);
+            if (url.startsWith(LOCAL_ORIGIN)) return false;
+            // 外部授权页（官方登录页等）交给系统浏览器打开：WebView 内直接跳转会失败
+            openExternal(url);
+            return true;
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             return MainActivity.this.handleRenderProcessGone(view);
         }
+    }
+
+    /** 用系统浏览器打开外部链接（官方授权页 / 手机短信登录兜底）。失败回落到 WebView 内提示。 */
+    public void openExternal(String url) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+        mainHandler.post(() -> {
+            try {
+                android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(url));
+                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+            } catch (Throwable t) {
+                try {
+                    android.widget.Toast.makeText(MainActivity.this, "无法打开系统浏览器，请手动在浏览器访问该链接",
+                            android.widget.Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 }

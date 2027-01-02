@@ -126,7 +126,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 
 ## 手机 App 独立版（脱离电脑独立运行）
 
-`android-v2/` 目录提供完全脱离电脑端运行的独立版（versionName 2.0.0，同包名 `com.modelboard.board.app`）。电脑端 ModelBoard 不参与任何环节：Java 层直接移植 PC 端六渠道接口契约，聚合快照、接口签到与自动调度全部在手机本机完成。
+`android-v2/` 目录提供完全脱离电脑端运行的独立版（当前 versionName 2.4.0，同包名 `com.modelboard.board.app`）。电脑端 ModelBoard 不参与任何环节：Java 层直接移植 PC 端六渠道接口契约，聚合快照、接口签到与自动调度全部在手机本机完成。
 
 ### 目标运行环境
 
@@ -138,7 +138,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - **六渠道聚合看板**：WorkBuddy 国内/国际（多 base 轮询 + 严格 `isValidBoolish` 签到状态语义）、SCNet（Cookie 吸收 + 活动 claimed 严格 status=20 判定 + redeem 两次复核）、QwenWork（wallets 与 account-context 并行、PKCE S256 设备码授权）、豆包（overview 双回退解析、LOGIN_INVALID 识别）、蚂蚁 Mass（Cookie 白名单、dateOnly 到期口径）——与 PC 端 `src/*.mjs` 逐字段对齐移植。
 - **接口签到**：六渠道签到 + SCNet 活动领取，错误码语义（已签/无资格）原样保留；401 时 WorkBuddy 走 token refresh 续期后重试。
 - **每日自动签到调度**：`AlarmManager.setExactAndAllowWhileIdle` 精确闹钟，目标时间 HH:MM 按日期哈希稳定抖动 ±8 分钟；失败 30 分钟间隔重试 ×10 次，23:30 截止；重启后 `BootReceiver` 自动恢复调度；通知栏前台服务即时执行。
-- **账号管理**：App 内直接添加/删除各平台账号（WorkBuddy 令牌、QwenWork 设备码授权面板、SCNet/Mass/豆包 Cookie、豆包 UID），多账号支持。
+- **账号管理**：App 内直接添加/删除各平台账号（WorkBuddy 令牌 / WorkBuddy 官方 OAuth 网页授权、QwenWork 设备码授权面板、SCNet 短信验证码 / Cookie、Mass/豆包 Cookie、豆包 UID），多账号支持；支持离线密文一键导入（v2.4）。
 - **本地 UI**：WebView 壳 + `AssetHttpServer`（仅绑定 127.0.0.1:8399）+ `NativeBridge`（`@JavascriptInterface`），三页导航（看板/账号/设置）。
 
 ### 可裁剪的部分（相对 PC 端 / v1）
@@ -160,7 +160,7 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 
 ### 安装部署（预期）
 
-- 产物：`android-v2/ModelBoard-Mobile-v2.2.0.apk`（约 149 KB，已签名，minSdk 26 / targetSdk 34，versionCode 4）。
+- 产物：`android-v2/ModelBoard-Mobile-v2.4.0.apk`（约 205 KB，已签名，minSdk 26 / targetSdk 34，versionCode 8）。
 - **APK 下载**：GitHub Releases 页 https://github.com/Gumeng1123/model-board/releases/latest 提供 `ModelBoard-Mobile-<版本>.apk`（也可直接用下面的应用内更新）。
 - 与 v1 / v2.0+ 同包名同签名（versionCode 递增），**直接覆盖安装**即升级，保留系统授予的权限；v2.0 → 之后版本覆盖升级保留已导入凭证。
 - 安装时系统可能提示「未知来源应用」，允许即可；无需电脑端配合配置。
@@ -192,15 +192,58 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - 传输限于局域网桥接端口（复用手机桥接的限流与 CORS 语义）；跨公网不可用（也应避免）。
 - 备选方式：电脑弹窗可复制同步密文，在手机「粘贴同步密文」导入（适合摄像头不可用场景，安全性与扫码一致）。
 
+### 脱离电脑离线使用（v2.4 新增）
+
+**为什么旧方案要求与电脑处于同一网络：** 旧版扫码/密文文本是 `MODELBOARD-EXPORT|1|<IP列表>|<端口>|<token>|<电脑名>`，它只是**指针**（不含密文包）。手机拿到后必须再访问 `http://<电脑IP>:<3458>/cred-challenge` 取派生参数、`/cred-payload` 取密文包，因此电脑必须开机、桥接必须开启、手机与电脑必须能互相访问同一局域网。电脑一关、换到 4G/5G，就无法导入。
+
+v2.4 起改为**自包含**，三条路都不再依赖电脑在线：
+
+| 方式 | 需要电脑在线 | 需要同一网络 | 有效期 | 说明 |
+|---|---|---|---|---|
+| **离线同步密文**（推荐） | ❌ 不需要 | ❌ 不需要 | 7 天 | 密文包整段塞进同一串文本，手机本机解密 |
+| **WorkBuddy 官方授权**（手机直连） | ❌ 不需要 | ❌ 不需要 | 随官方 Token | 手机内直接走官方 OAuth，浏览器授权后回 App 自动完成 |
+| **SCNet 短信验证码**（手机直连） | ❌ 不需要 | ❌ 不需要 | 随官方会话 | 手机内直接发短信码并登录 |
+| 局域网扫码（旧） | ✅ 需要且桥接开启 | ✅ 需要 | 2 分钟 | 保留兼容，仅摄像头场景 |
+
+**一、离线同步密文（自包含密文包）**
+
+- 电脑端：顶栏「同步到手机」→ 弹窗底部「**生成离线同步密文**」→「复制密文」。
+- 发送：微信 / QQ / 邮件 / 隔空投送等任意方式发到手机（密文很长，7 天内有 5 个账号时约 1 万字符，建议用文件传输助手等不截断的方式）。
+- 手机端：账号页 →「**离线同步密文**」文本框 → 粘贴 →「导入离线密文」。
+- 格式：`MODELBOARD-OFFLINE|2|<tokenB64url>|<envelopeB64>`。明文先 `deflateRaw` 压缩（约减半），再做 AES-256-GCM；`envelope = salt[16] | iv[12] | tag[16] | ct`，密钥 = PBKDF2-SHA256(token, salt, 150000, 32B)。兼容 v1（未压缩）的旧密文。
+- 手机端解密全部在本地用 Java 完成，**不发起任何网络请求**；解密后逐字段比对有效期并写入 AndroidKeyStore 加密存储。
+- 限制：7 天后手机端拒绝导入（`payload.at` 距今超过 7 天）；只能携带「账号类 + SCNet/Mass 会话」——豆包工作仍只带 Cookie，**需在手机端重新登录或手动粘贴 Cookie**。
+- 安全提示：密文本身**等价于密码**，任何拿到这段文本的人都能导入你的凭证。发完即删聊天记录；不要发到群聊/公开渠道；怀疑泄露时到电脑端改密码/退出登录让旧 Token 失效。
+
+**二、WorkBuddy 官方 OAuth（手机直连）**
+
+- 账号页 → 选择渠道（WorkBuddy 国内 / 国际）→「**浏览器授权登录**」→ 手机系统浏览器打开官方授权页 → 登录并确认授权 → 回到 App 点「我已完成授权」（或等自动轮询）。
+- 实现：手机端直连 `POST /v2/plugin/auth/state?platform=workbuddy|workbuddy-ai` 取 `state` 与 `authUrl`，每 2 秒轮询 `GET /v2/plugin/auth/token?state=…`（pending 为正常），成功后取 `accessToken/refreshToken` 并调用 `/v2/plugin/login/account` 取昵称，再在手机端实测 `fetchPackages` 确认可用才落盘。
+- 不需要电脑参与，不需要同一网络；凭证直接在手机生成，**安全性优于任何密文传输**（Token 不经过第三方聊天软件）。
+
+**三、SCNet 短信验证码（手机直连）**
+
+- 账号页 → 选择 SCNet → 输入手机号 →「发送验证码」→ 输入 6 位码 →「登录」。手机端直连 `sso/auth/login.action`，吸收 `Token` / `jsessionid` Cookie 后由 `ScnetProvider.resolveSession` 校验，再写入加密存储。
+- 若平台要求图形验证码，会提示「需要图形验证码，请改用电脑端扫码/离线密文同步」。
+
+**四、QwenWork 授权页修复**
+
+- 旧版 WebView 的 `shouldOverrideUrlLoading` 对非本地地址一律返回 true 直接吞掉，导致 QwenWork 设备授权页 `location.href = d.url` 打不开。
+- v2.4 起 `MainActivity.openExternal()` 用系统 `Intent.ACTION_VIEW` 打开外链；JS 侧 `Bridge.call('openUrl', url)` 调起，文案提示「已在系统浏览器打开授权页」。
+- 豆包 / 蚂蚁 Mass 仍需在电脑端扫码（豆腐块 App 扫码、Mass 网页扫码）后经离线密文带到手机；手机端也可手动粘贴 Cookie。
+
+
 ### 性能约束（预期）
 
-- 单 `classes.dex`（约 114 KB）、无三方依赖、无 native 库；冷启动为 WebView 加载本地资源，无网络阻塞。
+- 单 `classes.dex`（约 155 KB）、无三方依赖、无 native 库；冷启动为 WebView 加载本地资源，无网络阻塞。
 - 聚合刷新为单线程顺序执行六渠道请求，典型耗时受最慢平台接口约束；调度仅唤醒一次/天 + 失败重试，常驻内存占用以 WebView 渲染为主。
 - 前台服务仅在实际签到执行期间出现，日常无常驻通知。
 
 ### APK 构建与安装
 
 - 手工构建步骤与 v1 相同（aapt2 → javac `--release 8` → d8 → Python zipfile 打包 assets+dex → zipalign 4 → `apksigner sign`），源码位于 `android-v2/app/src/main/`，assets 位于 `assets/www/`（构建时打入 APK 的 `assets/www/`，注意不要嵌套成 `assets/www/www/`）。
+- 一键脚本：`node android-v2/build-apk.mjs`（需环境变量 `MB_ANDROID_BUILD_TOOLS` 指向含 `aapt2/zipalign/apksigner` 的 build-tools 目录、`MB_ANDROID_JAR` 指向 `platform-34/android.jar`）。
+- **D8 注意**：`android-13` 目录自带的 `d8.jar`（3.3.20）在 JDK 21 下会内部 NPE（`Cannot invoke "String.length()" because "<parameter1>" is null`），脚本会按 `MB_D8_JAR` → `sdk-dl/r8.jar`（8.3.37）→ `buildTools/lib/d8.jar` 顺序回退；类文件列表必须经 `@argfile` 传入，命令行直接展开含空格的路径同样会触发该 NPE。
 
 ## 目录结构
 
@@ -208,8 +251,8 @@ ModelBoard **只使用用户在本看板主动登录获得的凭证**查询数�
 - `server.mjs`：本地 HTTP 后台（`createModelBoardServer` 可编程调用，便于临时端口隔离测试）
 - `src/phone-link.mjs`：局域网手机桥接服务（二维码配对、SSE 实时推送、独立配对令牌、防火墙辅助）
 - `android/`：安卓手机端 App（WebView 壳 `MainActivity` + 本地资源服务 `AssetHttpServer` + 扫码与看板页面 `assets/www/`）
-- `android-v2/`：独立版手机 App（Java 层直连六渠道官方接口，`Engine` 聚合 + `Scheduler` 签到调度 + `SecureStore` KeyStore 加密存储 + `CredImporter` 扫码导入凭证 + `UpdateChecker` GitHub 应用内更新，脱离电脑运行；源码 `app/src/main/java/com/modelboard/board/app/`，页面 `assets/www/`）
-- `src/cred-export.mjs`：凭证同步导出服务（一次性会话、PBKDF2 派生密钥、AES-256-GCM 加密凭证包、领取即作废）
+- `android-v2/`：独立版手机 App（Java 层直连六渠道官方接口，`Engine` 聚合 + `Scheduler` 签到调度 + `SecureStore` KeyStore 加密存储 + `CredImporter` 扫码导入凭证 + `OfflineCredImporter` 离线密文导入 + `WorkBuddyAuth` 手机端官方 OAuth + `ScnetSmsLogin` 手机端短信登录 + `UpdateChecker` GitHub 应用内更新，脱离电脑运行；源码 `app/src/main/java/com/modelboard/board/app/`，页面 `assets/www/`）
+- `src/cred-export.mjs`：凭证同步导出服务（一次性会话 / 离线自包含密文 `createOfflineBlob()`、PBKDF2 派生密钥、deflateRaw+AES-256-GCM、领取即作废）
 - `scripts/allow-phone-link.bat`：Windows 防火墙放行桥接端口（自提权）
 - `page/vendor/qrcode.min.js`：二维码生成库（电脑面板弹窗本地化，符合 CSP）
 - `src/board.mjs`：聚合逻辑、快照脱敏与写入、签到执行与自动重试调度器

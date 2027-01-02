@@ -175,11 +175,15 @@
       <div id="cred-export-step-btn" style="display:none">
         <p class="muted" style="font-size:12.5px;line-height:1.7;margin-top:0">
           把电脑端已登录的全部平台凭证<strong>加密同步</strong>到手机的独立版 App，免去逐平台手动粘贴。
-          凭证以 AES-256-GCM 密文经局域网传输，密钥由二维码令牌派生，不会明文出现在网络中。
+          凭证以 AES-256-GCM 密文传输，密钥由一次性令牌派生，不会明文出现在网络中。
+        </p>
+        <p class="muted" style="font-size:12px;line-height:1.7;margin:6px 0 8px">
+          · <strong>同步二维码</strong>：需手机与电脑在同一 Wi-Fi（手机扫码后直接向电脑取密文包）。<br>
+          · <strong>离线同步密文</strong>：密文包已整段包含在文本里，<strong>不需要电脑保持开机在线，也不需要同一网络</strong>——通过微信/QQ/邮件等任意方式把文本发到手机，在手机 App 里粘贴导入即可（7 天内有效）。
         </p>
         <div id="cred-export-error" class="login-status err" style="display:none;margin-bottom:8px"></div>
         <div class="btn-row" style="justify-content:flex-end;flex-wrap:wrap;gap:8px">
-          <button type="button" class="ghost" id="btn-cred-secret">生成同步密文</button>
+          <button type="button" class="ghost" id="btn-cred-secret">生成离线同步密文</button>
           <button type="button" class="primary" id="btn-cred-export-start">生成同步二维码</button>
         </div>
       </div>
@@ -192,20 +196,22 @@
           <strong id="cred-expire-hint">2 分钟内有效，仅可使用一次</strong>
         </p>
         <div id="cred-export-status" class="login-status" aria-live="polite" style="margin-bottom:8px"></div>
-        <details style="margin-bottom:8px">
-          <summary style="color:var(--muted);font-size:12px;cursor:pointer">手机无法扫码？复制同步密文，到手机账号页「粘贴同步密文」导入</summary>
-          <textarea id="cred-manual-payload" readonly style="width:100%;height:84px;margin-top:6px;font-size:11px;font-family:monospace;background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></textarea>
-          <button type="button" class="ghost" id="btn-cred-copy" style="margin-top:6px">复制密文</button>
-        </details>
+        <p class="muted" style="font-size:12px;line-height:1.7;margin:0 0 8px">
+          手机无法扫码？点下方「生成离线同步密文」，通过微信/邮件把整段密文发到手机粘贴导入（无需同一网络）。
+        </p>
         <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
           <button type="button" class="ghost" id="btn-cred-revoke">作废二维码</button>
-          <button type="button" class="ghost" id="btn-cred-regen">重新生成</button>
+          <div class="btn-row" style="gap:8px">
+            <button type="button" class="ghost" id="btn-cred-to-offline">生成离线同步密文</button>
+            <button type="button" class="ghost" id="btn-cred-regen">重新生成</button>
+          </div>
         </div>
       </div>
       <div id="cred-export-step-secret" style="display:none">
         <p class="muted" style="font-size:12.5px;line-height:1.7;margin-top:0">
-          已生成<strong>同步密文</strong>：在手机独立版 App 的「账号」页展开「无法扫码？粘贴同步密文」，粘贴下面这段内容并点击「导入密文」即可。
-          密文由一次性令牌派生密钥加密，<strong>2 分钟内有效、仅可使用一次</strong>。
+          已生成<strong>离线同步密文</strong>（自包含密文包）：把它整段发到手机（微信/QQ/邮件/隔空投送均可），
+          在手机独立版 App 的「账号」页 →「粘贴离线密文」导入即可。
+          <strong>无需电脑保持在线，也无需与电脑处于同一网络</strong>；7 天内有效，导入后请及时删除聊天记录。
         </p>
         <div id="cred-secret-status" class="login-status" aria-live="polite" style="margin-bottom:8px"></div>
         <textarea id="cred-secret-payload" readonly style="width:100%;height:110px;font-size:11px;font-family:monospace;background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></textarea>
@@ -213,7 +219,6 @@
           <button type="button" class="ghost" id="btn-cred-secret-copy">复制密文</button>
           <div class="btn-row" style="gap:8px">
             <button type="button" class="ghost" id="btn-cred-secret-back">返回</button>
-            <button type="button" class="ghost" id="btn-cred-secret-revoke">作废</button>
             <button type="button" class="ghost" id="btn-cred-secret-regen">重新生成</button>
           </div>
         </div>
@@ -879,7 +884,7 @@
       el.textContent = text || '';
       el.className = 'login-status' + (isErr ? ' err' : (text ? ' ok' : ''));
     }
-    // mode: 'qr' 生成二维码 | 'secret' 只生成密文（供手机「粘贴同步密文」导入）
+    // mode: 'qr' 局域网二维码（手机需与电脑同网）| 'secret' 离线密文（自包含密文包，无需同网/无需电脑在线）
     async function startCredExport(mode) {
       const secretMode = mode === 'secret';
       credStatus('');
@@ -888,9 +893,9 @@
       const errBox = $('cred-export-error');
       if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
       try {
-        const r = await phoneApi('cred-export');
+        const r = secretMode ? await phoneApi('cred-offline') : await phoneApi('cred-export');
         if (!r.ok) {
-          const msg = r.error || '创建导出会话失败';
+          const msg = r.error || (secretMode ? '生成离线密文失败' : '创建导出会话失败');
           // 错误展示进弹窗内（toast 易被忽略），并针对桥接未开启给出跳转引导
           if (errBox) {
             errBox.textContent = '✗ ' + msg;
@@ -905,37 +910,28 @@
           return;
         }
         const cnt = r.counts || {};
-        const deadline = Date.now() + (r.expiresInMs || 120000);
-        credStep(secretMode ? 'secret' : 'qr');
         if (secretMode) {
-          $('cred-secret-payload').value = r.qrcode || '';
+          const days = Math.max(1, Math.round((r.expiresInMs || 7 * 86400000) / 86400000));
+          $('cred-secret-payload').value = r.blob || '';
           $('cred-secret-payload').style.opacity = '1';
-          credSecretStatus(`✓ 已生成（账号 ${cnt.accounts || 0} · SCNet ${cnt.scnet || 0} · Mass ${cnt.mass || 0}）`);
-          credExpireTimer = setInterval(() => {
-            const left = Math.ceil((deadline - Date.now()) / 1000);
-            if (left <= 0) {
-              clearInterval(credExpireTimer);
-              credSecretStatus('密文已过期，请点击「重新生成」', true);
-              $('cred-secret-payload').style.opacity = '.35';
-              return;
-            }
-            credSecretStatus(`✓ 密文有效，剩余 ${left} 秒（仅可使用一次）`);
-          }, 500);
-        } else {
-          paintCredQr(r.qrcode);
-          $('cred-manual-payload').value = r.qrcode || '';
-          credStatus(`✓ 已生成（账号 ${cnt.accounts || 0} · SCNet ${cnt.scnet || 0} · Mass ${cnt.mass || 0}），等待手机扫码…`);
-          credExpireTimer = setInterval(() => {
-            const left = Math.ceil((deadline - Date.now()) / 1000);
-            if (left <= 0) {
-              clearInterval(credExpireTimer);
-              credStatus('二维码已过期，请点击「重新生成」', true);
-              $('cred-qr').style.opacity = '.35';
-              return;
-            }
-            $('cred-expire-hint').textContent = `${left} 秒内有效，仅可使用一次`;
-          }, 500);
+          credStep('secret');
+          credSecretStatus(`✓ 已生成离线密文（账号 ${cnt.accounts || 0} · SCNet ${cnt.scnet || 0} · Mass ${cnt.mass || 0}）· 有效期约 ${days} 天`);
+          return;
         }
+        const deadline = Date.now() + (r.expiresInMs || 120000);
+        credStep('qr');
+        paintCredQr(r.qrcode);
+        credStatus(`✓ 已生成（账号 ${cnt.accounts || 0} · SCNet ${cnt.scnet || 0} · Mass ${cnt.mass || 0}），等待手机扫码…`);
+        credExpireTimer = setInterval(() => {
+          const left = Math.ceil((deadline - Date.now()) / 1000);
+          if (left <= 0) {
+            clearInterval(credExpireTimer);
+            credStatus('二维码已过期，请点击「重新生成」', true);
+            $('cred-qr').style.opacity = '.35';
+            return;
+          }
+          $('cred-expire-hint').textContent = `${left} 秒内有效，仅可使用一次`;
+        }, 500);
         // 轮询会话状态：被领取后提示成功
         const poll = setInterval(async () => {
           if ($('modal-cred-export').style.display !== 'flex') { clearInterval(poll); return; }
@@ -944,13 +940,8 @@
             if (st && st.ok && !st.active) {
               clearInterval(poll);
               clearInterval(credExpireTimer);
-              if (secretMode) {
-                credSecretStatus('✓ 凭证包已被手机领取并导入，会话已作废');
-                $('cred-secret-payload').style.opacity = '.35';
-              } else {
-                credStatus('✓ 凭证包已被手机领取并导入，会话已作废');
-                $('cred-qr').style.opacity = '.35';
-              }
+              credStatus('✓ 凭证包已被手机领取并导入，会话已作废');
+              $('cred-qr').style.opacity = '.35';
             }
           } catch {}
         }, 2000);
@@ -972,12 +963,11 @@
       $('modal-cred-export').style.display = 'flex';
       const errBox = $('cred-export-error');
       if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
-      // 桥接未开启时在弹窗内给出引导（比仅 toast 更醒目）
+      // 桥接未开启时给出提示（离线段不受影响，仍可生成）
       phoneApi('status').then(r => {
         if (!r.info?.enabled) {
-          const msg = '请先开启手机桥接：点击下方「打开手机绑定面板」';
-          if (errBox) { errBox.textContent = '✗ ' + msg; errBox.style.display = ''; }
-          toast('请先在「手机绑定」中开启手机桥接，再同步凭证', true, 6000);
+          const msg = '手机桥接未开启：扫码方式不可用（需先开启桥接）；离线密文方式不受影响，可直接生成';
+          if (errBox) { errBox.textContent = '⚠ ' + msg; errBox.style.display = ''; }
         } else if (!r.info?.running && r.info?.startError) {
           if (errBox) { errBox.textContent = '✗ 桥接启动失败：' + r.info.startError; errBox.style.display = ''; }
         }
@@ -988,22 +978,15 @@
     });
     $('btn-cred-export-start').addEventListener('click', () => startCredExport('qr'));
     $('btn-cred-secret').addEventListener('click', () => startCredExport('secret'));
+    $('btn-cred-to-offline').addEventListener('click', () => { $('cred-secret-payload').style.opacity = '1'; startCredExport('secret'); });
     $('btn-cred-secret-back').addEventListener('click', () => { clearInterval(credExpireTimer); credStep('btn'); credStatus(''); credSecretStatus(''); });
     $('btn-cred-secret-regen').addEventListener('click', () => { $('cred-secret-payload').style.opacity = '1'; startCredExport('secret'); });
-    $('btn-cred-secret-revoke').addEventListener('click', async () => {
-      try {
-        await phoneApi('cred-revoke');
-        clearInterval(credExpireTimer);
-        credStep('btn');
-        toast('已作废导出会话，密文立即失效');
-      } catch (e) { toast('操作失败：' + e.message, true); }
-    });
     $('btn-cred-secret-copy').addEventListener('click', async () => {
       const v = $('cred-secret-payload').value;
       if (!v) { toast('没有可复制的密文', true); return; }
       try {
         await navigator.clipboard.writeText(v);
-        toast('已复制，请到手机「粘贴同步密文」导入');
+        toast('已复制，请发到手机后在 App「粘贴离线密文」导入');
       } catch (e) {
         $('cred-secret-payload').select();
         document.execCommand('copy');
@@ -1018,18 +1001,6 @@
         credStep('btn');
         toast('已作废导出会话，二维码立即失效');
       } catch (e) { toast('操作失败：' + e.message, true); }
-    });
-    $('btn-cred-copy').addEventListener('click', async () => {
-      const v = $('cred-manual-payload').value;
-      if (!v) { toast('没有可复制的密文', true); return; }
-      try {
-        await navigator.clipboard.writeText(v);
-        toast('已复制，请到手机「粘贴同步密文」导入');
-      } catch (e) {
-        $('cred-manual-payload').select();
-        document.execCommand('copy');
-        toast('已复制');
-      }
     });
 
     const initialLogin = new URLSearchParams(location.search).get('login');

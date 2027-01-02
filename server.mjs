@@ -538,6 +538,12 @@ export function createModelBoardServer(options = {}) {
             const qr = ['MODELBOARD-EXPORT', '1', (info.lanIps || []).join(','), String(info.port || ''), r.token, info.serverName || ''].join('|');
             return sendJson(req, res, 200, { ok: true, token: r.token, counts: r.counts, expiresInMs: r.expiresInMs, qrcode: qr });
           }
+          if (action === 'cred-offline') {
+            // 离线同步密文：自包含密文包，无需开启手机桥接/同一网络
+            const r = credExporter.createOfflineBlob();
+            if (!r.ok) return sendJson(req, res, 400, r);
+            return sendJson(req, res, 200, { ok: true, blob: r.blob, counts: r.counts, generatedAt: r.generatedAt, expiresInMs: r.expiresInMs });
+          }
           if (action === 'cred-revoke') {
             return sendJson(req, res, 200, credExporter.revoke('已手动作废凭证导出会话'));
           }
