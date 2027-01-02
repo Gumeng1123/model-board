@@ -818,9 +818,9 @@ function tickScan() {
         if (img) {
           errCount = 0;
           const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
-          if (code && code.data && code.data.startsWith('MODELBOARD-EXPORT|')) {
+          if (code && code.data && /^modelboard-export\|/i.test(code.data)) {
             stopScan();
-            doCredImport(code.data);
+            doCredImport('MODELBOARD-EXPORT|' + code.data.slice(code.data.indexOf('|') + 1));
             return;
           }
         }
@@ -869,12 +869,16 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 $('#btn-cred-paste').addEventListener('click', async () => {
-  const v = $('#inp-cred-paste').value.trim();
-  if (!v) { toast('请先粘贴同步密文', true); return; }
-  if (!v.startsWith('MODELBOARD-EXPORT|')) {
+  const raw = $('#inp-cred-paste').value.trim();
+  if (!raw) { toast('请先粘贴同步密文', true); return; }
+  // 前缀大小写不敏感：部分输入法/复制工具会把 MODELBOARD-EXPORT 改成 MODELBOARD-export，
+  // 统一把前缀规范化为大写后再交给解析与导入逻辑
+  const m = raw.match(/^modelboard-export\|/i);
+  if (!m) {
     toast('密文格式不对：应为 MODELBOARD-EXPORT|1|… 开头', true);
     return;
   }
+  const v = 'MODELBOARD-EXPORT|' + raw.slice(m[0].length);
   await doCredImport(v);
 });
 

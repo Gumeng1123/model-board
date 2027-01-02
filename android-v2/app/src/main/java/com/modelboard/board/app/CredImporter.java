@@ -45,7 +45,9 @@ public final class CredImporter {
         Qr q = new Qr();
         if (text == null) return q;
         String t = text.trim();
-        if (!t.startsWith("MODELBOARD-EXPORT|")) return q;
+        // 前缀大小写不敏感：部分输入法/复制链路会把 MODELBOARD-EXPORT 改成 MODELBOARD-export
+        if (t.length() < 18 || !t.substring(0, 18).equalsIgnoreCase("MODELBOARD-EXPORT|")) return q;
+        t = "MODELBOARD-EXPORT|" + t.substring(18);
         String[] parts = t.split("\\|");
         // MODELBOARD-EXPORT | 1 | ips | port | token | serverName
         if (parts.length < 5 || !"1".equals(parts[1])) return q;
