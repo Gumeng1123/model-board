@@ -125,7 +125,19 @@ public final class AccountStore {
 
     public List<Entry> list(String platform) {
         List<Entry> out = new ArrayList<>();
-        JSONArray arr = Json.obj(data.opt("accounts")) == null ? null : Json.obj(data.opt("accounts")).optJSONArray(platform);
+        JSONObject accounts = Json.obj(data.opt("accounts"));
+        if (accounts == null) return out;
+        // 页面「账号」列表按 all 拉取全平台；不特判会直接返回空数组（只显示 SCNet/Mass 两个单会话）
+        if (platform == null || platform.isEmpty() || "all".equals(platform)) {
+            for (String p : PLATFORMS) out.addAll(collect(accounts, p));
+            return out;
+        }
+        return collect(accounts, platform);
+    }
+
+    private List<Entry> collect(JSONObject accounts, String platform) {
+        List<Entry> out = new ArrayList<>();
+        JSONArray arr = accounts.optJSONArray(platform);
         if (arr == null) return out;
         for (int i = 0; i < arr.length(); i++) {
             Entry e = Entry.fromJson(Json.obj(arr.opt(i)));
