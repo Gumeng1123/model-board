@@ -6,11 +6,9 @@ node_modules/
 .login-profiles/
 backups/
 
-# 安卓构建中间产物（APK 产物与 keystore 不入库）
-android/app/build/
-android/.gradle/
-android/local.properties
+# 安卓构建产物与签名材料（APK 只随 GitHub Release 发布，不入库）
 *.apk
+*.idsig
 *.keystore
 *.jks
 
@@ -25,6 +23,3 @@ phone-link.json
 .env
 .env.*
 !.env.example
-
-# 根目录手工打包 APK 的签名副产物
-/ModelBoard-Mobile-*.apk.idsig
