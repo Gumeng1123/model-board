@@ -496,7 +496,7 @@ export function createScnetSmsLogin() {
       const { t, sn, md5 } = captchaSignature(phone);
       const r = await webPost('/sso/sendRegisterMessageCode.action', {
         mobilephoneNum: phone, captcha: md5, t, sn, createBy: 'scnet', siteCode: 'sacp',
-        service: serviceUrl(), originalUrl: loginUrl, sensorsAnonId: '',
+        service: serviceUrl, originalUrl: loginUrl, sensorsAnonId: '',
       });
       const code = r.json ? String(r.json.code) : '';
       if (r.json && (code === '0' || code === '1004')) {
@@ -510,7 +510,7 @@ export function createScnetSmsLogin() {
     async submit(smsCode) {
       if (!pendingPhone || !String(smsCode || '').trim()) return { ok: false, message: '请先获取并填写短信验证码' };
       const r = await webPost('/sso/auth/login.action', {
-        service: serviceUrl(), originalUrl: loginUrl, sensorsAnonId: '', captcha: '',
+        service: serviceUrl, originalUrl: loginUrl, sensorsAnonId: '', captcha: '',
         mobilephoneNum: pendingPhone, messageCode: String(smsCode).trim(), mode: '2',
       }, 25000);
       if (!r.json || String(r.json.code) !== '0') {
